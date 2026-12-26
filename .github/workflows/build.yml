@@ -29,8 +29,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --workspace --exclude motter-player-engine --no-fail-fast -- --skip a_film_plays
-      # A film is measured by the clock, so nothing else runs beside it.
-      - run: cargo test --locked -p motter-app a_film_plays
+      # A film is measured by the clock: built as the program is, and nothing else runs beside it.
+      # Without optimization a frame takes 40 times as long, too much for these computers.
+      - run: cargo test --locked --release -p motter-app a_film_plays
       # They measure time, so not too many at once.
       - run: cargo test --locked -p motter-player-engine -- --test-threads=3
       - run: cargo build --locked --release -p motter-app
