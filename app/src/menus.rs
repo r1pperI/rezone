@@ -199,7 +199,7 @@ fn entries(ui: &Ui, m: &mut Model, item: &Item) -> Vec<Entry> {
             }
             out.push(row(Icon::Gear, T::Settings, |m, _| m.go(Route::Settings)));
             if m.signed_in {
-                out.push(row(Icon::Close, T::SignOut, |m, _| m.dialog = Some(Dialog::SignOut)));
+                out.push(row(Icon::SignOut, T::SignOut, |m, _| m.dialog = Some(Dialog::SignOut)));
             } else {
                 out.push(row(Icon::Person, T::SignIn, |m, _| m.without_account = false));
             }

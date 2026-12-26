@@ -8,7 +8,7 @@ exclude = ["vendor"]
 wgpu-hal = { path = "vendor/wgpu-hal" }
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 license = "MIT"
 repository = "https://github.com/r1pperI/rezone"
 edition = "2024"

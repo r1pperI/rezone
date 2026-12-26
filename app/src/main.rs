@@ -61,7 +61,8 @@ fn main() {
         if single.is_none() {
             return;
         }
-        system::name_program();
+        // No name of our own for the task bar (AppUserModelID): shortcuts and pinned buttons don't
+        // have it, and Windows would show the window beside its pinned button as another program.
         let desk = Some(desk::Desk::start(sender, move || wake(&second)));
         crash::guard(|| {
             motter_ui::window::run(options, move |own| {

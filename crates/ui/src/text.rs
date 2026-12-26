@@ -1,6 +1,6 @@
 //! Fonts, and texts turned into places of glyphs. What was laid out once is kept while it is seen.
 
-use cosmic_text::{Align as TextAlign, Attrs, Buffer, CacheKey, Ellipsize, EllipsizeHeightLimit, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight, Wrap};
+use cosmic_text::{Align as TextAlign, Attrs, Buffer, CacheKey, Ellipsize, EllipsizeHeightLimit, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Style, SwashCache, Weight, Wrap};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -22,8 +22,7 @@ impl Font {
         Self::new(size, 400)
     }
     pub const fn medium(size: f32) -> Self {
-        // Segoe UI has nothing between regular and semibold.
-        Self::new(size, if cfg!(windows) { 600 } else { 500 })
+        Self::new(size, 600)
     }
     pub const fn bold(size: f32) -> Self {
         Self::new(size, 700)
@@ -70,10 +69,18 @@ pub struct Texts {
     buffer: Buffer,
     cache: HashMap<u64, (Rc<Layout>, u64)>,
     frame: u64,
-    family: String,
+    /// Of the system, for the heavy slanted titles: our own font has no slanted letters.
+    titles: String,
 }
 
-/// The files of Windows that hold what the program shows. Reading all fonts would take longer
+/// The font of the program, the same on every system. Its license is beside it.
+const OWN: &[u8] = include_bytes!("../fonts/Onest.ttf");
+const OWN_NAME: &str = "Onest";
+/// It sits a little high in its line. So much lower, as a part of the size, it is in the middle
+/// beside an icon.
+const LOWER: f32 = 0.045;
+
+/// The files of Windows that hold what our own font lacks. Reading all fonts would take longer
 /// and more memory.
 #[cfg(windows)]
 const FILES: [&str; 25] = [
@@ -82,6 +89,7 @@ const FILES: [&str; 25] = [
     "simsun.ttc",
 ];
 
+/// Also the name of the font for the titles.
 fn fonts() -> (FontSystem, String) {
     #[cfg(windows)]
     {
@@ -91,22 +99,24 @@ fn fonts() -> (FontSystem, String) {
             let _ = db.load_font_file(folder.join(file));
         }
         if db.faces().any(|f| f.families.iter().any(|n| n.0 == "Segoe UI")) {
-            db.set_sans_serif_family("Segoe UI");
+            db.load_font_data(OWN.to_vec());
+            db.set_sans_serif_family(OWN_NAME);
             return (FontSystem::new_with_locale_and_db("en-US".into(), db), "Segoe UI".into());
         }
     }
-    let system = FontSystem::new();
+    let mut system = FontSystem::new();
     let known = ["SF Pro Text", "SF Pro", ".SF NS", "System Font", "Helvetica Neue"];
     let family = known.iter().find(|k| system.db().faces().any(|f| f.families.iter().any(|n| n.0 == **k)));
     let family = family.map_or_else(|| system.db().family_name(&Family::SansSerif).to_owned(), |k| (*k).to_owned());
+    system.db_mut().load_font_data(OWN.to_vec());
     (system, family)
 }
 
 impl Default for Texts {
     fn default() -> Self {
-        let (mut fonts, family) = fonts();
+        let (mut fonts, titles) = fonts();
         let buffer = Buffer::new(&mut fonts, Metrics::new(14., 19.));
-        Self { fonts, shapes: SwashCache::new(), buffer, cache: HashMap::new(), frame: 0, family }
+        Self { fonts, shapes: SwashCache::new(), buffer, cache: HashMap::new(), frame: 0, titles }
     }
 }
 
@@ -136,7 +146,15 @@ impl Texts {
             _ => Ellipsize::None,
         });
         let style = if font.slanted { Style::Italic } else { Style::Normal };
-        let attrs = Attrs::new().family(Family::Name(&self.family)).weight(Weight(font.weight)).style(style);
+        let family = if font.slanted { &self.titles } else { OWN_NAME };
+        let mut attrs = Attrs::new().family(Family::Name(family)).weight(Weight(font.weight)).style(style);
+        // Times and percents: all digits are equally wide, so that they don't tremble while they run.
+        if text.contains([':', '%']) && !text.contains(char::is_alphabetic) {
+            let mut features = FontFeatures::new();
+            features.enable(FeatureTag::new(b"tnum"));
+            attrs = attrs.font_features(features);
+        }
+        let lower = if font.slanted { 0. } else { font.size * LOWER };
         let align = match align {
             Align::Left => Some(TextAlign::Left),
             Align::Center => Some(TextAlign::Center),
@@ -160,7 +178,7 @@ impl Texts {
             // A line that was wrapped may begin with the space it was wrapped at.
             let space = run.glyphs.first().filter(|g| i > 0 && align == Some(TextAlign::Left) && run.text.get(g.start..g.end) == Some(" ")).map_or(0., |g| g.w);
             for g in run.glyphs {
-                let p = g.physical((-space, run.line_y), 1.);
+                let p = g.physical((-space, (run.line_y + lower).round()), 1.);
                 out.glyphs.push(Glyph { key: p.cache_key, x: p.x, y: p.y, from: g.start, line: i });
                 if i == 0 {
                     out.carets.push((if run.rtl { g.end } else { g.start }, g.x));
@@ -193,6 +211,24 @@ impl Texts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn our_own_font_has_the_letters_of_all_our_languages() {
+        let mut t = Texts::default();
+        let own = t.fonts.db().faces().find(|f| f.families.iter().any(|n| n.0 == OWN_NAME)).expect("the font is inside").id;
+        for text in ["Їжак ґанок єдність щодня", "Съешь ещё этих булок", "Zażółć gęślą jaźń", "Größe Übung", "¿Mañana, corazón?", "0123456789:.,%-–—…·«»„“”’"] {
+            for font in [Font::regular(14.), Font::medium(14.), Font::bold(20.)] {
+                let l = t.layout(text, font, None, 1, Align::Left);
+                assert!(l.glyphs.iter().all(|g| g.key.font_id == own && g.key.glyph_id != 0), "{text}");
+            }
+        }
+        // What it lacks comes from the system.
+        let l = t.layout("夜 ♥", Font::regular(14.), None, 1, Align::Left);
+        assert!(l.glyphs.iter().any(|g| g.key.font_id != own));
+        // The digits of a time that runs.
+        let mut width = |text| t.layout(text, Font::regular(12.), None, 1, Align::Left).carets.last().unwrap().1;
+        assert_eq!(width("1:11"), width("2:08"));
+    }
 
     #[test]
     fn long_texts_end_in_time() {

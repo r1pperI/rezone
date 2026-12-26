@@ -65,15 +65,6 @@ pub fn setup_language() -> Option<String> {
     None
 }
 
-/// Windows keeps the name of the program and its buttons on the task bar together by this.
-#[cfg(windows)]
-pub fn name_program() {
-    use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-    let id: Vec<u16> = brand::FILE_NAME.encode_utf16().chain([0]).collect();
-    // SAFETY: the text ends with 0.
-    unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
-}
-
 /// `false` when it could not be changed.
 #[cfg(windows)]
 pub fn start_with_system(on: bool) -> bool {

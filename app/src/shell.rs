@@ -586,7 +586,9 @@ fn suggestion_list(ui: &mut Ui, m: &mut Model, field: Rect, typed: bool) {
         _ => None,
     };
     let high = rows.len() as f32 * SUGGESTION + if word.is_some() { 40. } else { 0. };
-    let list = rect(field.x, field.bottom() + 6., field.w, (head + high + 16.).min(ui.height - field.bottom() - 24.).min(520.));
+    // In a small window the field is too narrow for names.
+    let w = field.w.max(440.).min(ui.width - field.x - 16.);
+    let list = rect(field.x, field.bottom() + 6., w, (head + high + 16.).min(ui.height - field.bottom() - 24.).min(520.));
     m.search.place = list;
     ui.blocker(Id::new("suggestions"), list);
     ui.paint.shadow(list.moved(0., 6.), 12., 26., Color::BLACK.alpha(0.6));
@@ -776,7 +778,7 @@ fn player_bar(ui: &mut Ui, m: &mut Model, bar: Rect) {
     ui.paint.fill(bar, 0., theme.raised);
     let s = m.state.clone();
     let mid = bar.w / 2.;
-    let line_w = (bar.w / 3. + 92.).min(bar.w - 475.).clamp(250., 720.);
+    let line_w = (bar.w / 3. + 92.).min(bar.w - 495.).clamp(250., 720.);
     let left_room = mid - line_w / 2. - 20.;
     if let Some(track) = &s.now_playing {
         let cover = rect(16., bar.y + 16., 72., 72.);
@@ -785,9 +787,8 @@ fn player_bar(ui: &mut Ui, m: &mut Model, bar: Rect) {
         if r.clicked {
             m.expanded = true;
         }
-        // In a small window the name needs the place of the heart.
-        let with_heart = left_room > 260.;
-        let room = left_room - 102. - if with_heart { 40. } else { 4. };
+        // A long name gets shorter, the heart always stays.
+        let room = left_room - 102. - 36.;
         let w = ui.paint.measure(&track.title, Font::medium(15.)).min(room);
         let title = rect(102., bar.y + 32., room, 22.);
         let album = track.album.as_ref().map(|a| a.uri.clone()).filter(|u| !u.is_empty());
@@ -802,9 +803,7 @@ fn player_bar(ui: &mut Ui, m: &mut Model, bar: Rect) {
             }
         }
         artists(ui, m, Id::new("bar artists"), rect(102., bar.y + 54., room, 20.), track, Font::regular(12.5), theme.second);
-        if with_heart {
-            heart(ui, m, Id::new("bar heart"), rect(102. + w + 4., bar.y + 28., 30., 30.), &track.uri, 17., true);
-        }
+        heart(ui, m, Id::new("bar heart"), rect(102. + w + 4., bar.y + 28., 30., 30.), &track.uri, 17., true);
         if ui.right_clicked_in(rect(bar.x, bar.y, left_room, bar.h)) {
             open_menu(ui, m, Item::Song { track: track.clone(), playlist: None, index: 0 });
         }
@@ -812,10 +811,13 @@ fn player_bar(ui: &mut Ui, m: &mut Model, bar: Rect) {
     let can_start = m.signed_in && m.may_play();
     if s.now_playing.is_none() {
         ui.cover(rect(16., bar.y + 16., 72., 72.), 8., None, if can_start { Icon::Heart } else { Icon::Note });
-        let room = left_room - 102.;
-        ui.paint.text(rect(102., bar.y + 32., room, 22.), t(T::QueueEmpty), Font::medium(15.), theme.text);
+        let room = left_room - 86.;
+        let (why, font) = (t(T::StartLiked), Font::regular(12.5));
+        // Two lines in a small window.
+        let up = if can_start && ui.paint.measure(why, font) > room { 9. } else { 0. };
+        ui.paint.text(rect(102., bar.y + 32. - up, room, 22.), t(T::QueueEmpty), Font::medium(15.), theme.text);
         if can_start {
-            ui.paint.text(rect(102., bar.y + 54., room, 20.), t(T::StartLiked), Font::regular(12.5), theme.second);
+            ui.paint.paragraph(rect(102., bar.y + 55. - up, room, 0.), why, font, theme.second, 2, Align::Left);
         }
     }
     ui.faded(if s.now_playing.is_some() || can_start { 1. } else { 0.5 }, |ui| {

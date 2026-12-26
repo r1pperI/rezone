@@ -662,6 +662,111 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_banner_opens_its_mix() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for size in [(1340., 844.), (760., 540.)] {
+            let mut ui = Ui::default();
+            let mut press = |x: f32, y: f32, button: Button| {
+                let mut m = full(Language::Russian);
+                let mut now = Instant::now();
+                for event in [Event::PointerMoved(x, y), Event::Press(button), Event::Release(button)] {
+                    now += Duration::from_millis(16);
+                    ui.event(event);
+                    ui.begin(size, 1., now);
+                    shell::draw(&mut ui, &mut m, None);
+                    ui.end();
+                }
+                m
+            };
+            let (left, right) = if size.0 > 1000. { (284., 1316.) } else { (106., 736.) };
+            // The empty dark, the title and the cover.
+            for (x, y) in [(left + 300., 90.), (left + 100., 215.), (right - 100., 200.)] {
+                assert!(matches!(press(x, y, Button::Left).route, Route::Playlist(_)), "{size:?} {x} {y}");
+            }
+            assert!(matches!(press(right - 100., 200., Button::Right).menu.map(|o| o.item), Some(Item::Card(_))));
+            // Its own buttons do only their own work.
+            assert_eq!(press(left + 60., 320., Button::Left).route, Route::Home, "listen");
+            let m = press(right - 34., 347., Button::Left);
+            assert_eq!((m.route, m.banner), (Route::Home, 2), "the last dot");
+        }
+    }
+
+    #[test]
+    fn the_banner_is_pulled_aside() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for size in [(1340., 844.), (760., 540.)] {
+            let mut m = full(Language::Russian);
+            let mut ui = Ui::default();
+            let mut now = Instant::now();
+            let mut pull = |m: &mut Model, by: f32| {
+                let steps = (1..=4).map(|i| Event::PointerMoved(500. + by * i as f32 / 4., 200.));
+                let all = [Event::PointerMoved(500., 200.), Event::Press(Button::Left)].into_iter().chain(steps).chain([Event::Release(Button::Left)]);
+                for event in all.map(Some).chain([None, None, None]) {
+                    now += Duration::from_millis(16);
+                    event.into_iter().for_each(|e| _ = ui.event(e));
+                    ui.begin(size, 1., now);
+                    shell::draw(&mut ui, m, None);
+                    ui.end();
+                }
+                assert_eq!(m.route, Route::Home, "it was not a click");
+                m.banner
+            };
+            assert_eq!(pull(&mut m, -200.), 1, "to the left: the next");
+            assert_eq!(pull(&mut m, -200.), 2);
+            assert_eq!(pull(&mut m, -200.), 0, "after the last comes the first");
+            assert_eq!(pull(&mut m, 200.), 2, "to the right: the one before");
+            assert_eq!(pull(&mut m, 30.), 2, "too little");
+        }
+    }
+
+    /// Letters and icons share one picture. One that is full is emptied and the frame is made
+    /// again; a frame that needs more than all of it would lose letters.
+    #[test]
+    fn every_screen_has_room_for_its_letters_on_a_large_screen() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ui = Ui::default();
+        for scale in [1.5, 2.5] {
+            for (name, change) in SCREENS {
+                let mut m = draw(&mut ui, Language::Ukrainian, *change, (1536., 864.), scale);
+                let mut now = ui.now;
+                let full = (0..3).all(|_| {
+                    now += Duration::from_millis(16);
+                    ui.begin((1536., 864.), scale, now);
+                    shell::draw(&mut ui, &mut m, None);
+                    ui.pictures.wanted.clear();
+                    ui.end()
+                });
+                assert!(!full, "{name} at {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_heart_of_the_player_stays_in_a_small_window() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for width in [760., 800., 900., 984., 1040., 1340.] {
+            for title in ["Rain", "A long way down to the water and back again"] {
+                let mut m = full(Language::Russian);
+                Arc::make_mut(&mut m.state).now_playing = Some(Track { title: title.into(), ..song(1) });
+                let before = m.is_saved(&song(1).uri);
+                let mut ui = Ui::default();
+                let mut now = Instant::now();
+                let found = (102..380).step_by(8).any(|x| {
+                    for e in [Event::PointerMoved(x as f32, 783.), Event::Press(Button::Left), Event::Release(Button::Left)] {
+                        ui.event(e);
+                    }
+                    now += Duration::from_millis(16);
+                    ui.begin((width, 844.), 1., now);
+                    shell::draw(&mut ui, &mut m, None);
+                    ui.end();
+                    m.is_saved(&song(1).uri) != before
+                });
+                assert!(found, "{width} {title}");
+            }
+        }
+    }
+
+    #[test]
     fn the_wheel_over_the_slider_changes_the_volume() {
         let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
         let mut m = full(Language::Russian);

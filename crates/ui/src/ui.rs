@@ -645,6 +645,13 @@ impl Ui {
         r
     }
 
+    /// A button that can also be dragged aside.
+    pub fn swiped(&mut self, id: Id, area: Rect) -> Response {
+        let r = self.respond(id, area, Cursor::Hand, true, true);
+        self.focus_ring(&r, area);
+        r
+    }
+
     fn focus_ring(&mut self, r: &Response, area: Rect) {
         if r.focused {
             let accent = self.theme.accent;
@@ -709,6 +716,11 @@ impl Ui {
             self.repaint();
         }
         value
+    }
+
+    /// Where [`Ui::glide`] goes on from.
+    pub fn glide_from(&mut self, id: Id, value: f32) {
+        self.moving.insert(id, (value, self.frame));
     }
 
     /// `true` when the pointer has stayed on it for a moment, or the button is down: it will

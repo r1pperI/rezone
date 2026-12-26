@@ -112,9 +112,16 @@ fn status_text(m: &Model) -> String {
     out
 }
 
+/// The place for the settings: in the middle of a wide window, all of a narrow one.
+fn column(a: Rect) -> Rect {
+    let w = a.w.min(1040.);
+    rect((a.x + (a.w - w) / 2.).round(), a.y, w, a.h)
+}
+
 pub fn draw(ui: &mut Ui, m: &mut Model, area: Rect) {
     page(ui, m, area, |ui, m, a| {
-        let w = a.w.min(860.);
+        let a = column(a);
+        let w = a.w;
         ui.paint.text(rect(a.x, a.y, w, 40.), t(T::Settings), Font::bold(28.), ui.theme.text);
         let mut r = Rows { x: a.x, y: a.y + 44., w, n: 0 };
         let mut changed = false;
@@ -367,4 +374,20 @@ pub fn draw(ui: &mut Ui, m: &mut Model, area: Rect) {
         }
         r.y - a.y + 10.
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_in_the_middle_of_a_wide_window() {
+        for w in [630., 1028., 1040., 1786., 3300.] {
+            let a = rect(106., 72., w, 800.);
+            let c = column(a);
+            let (left, right) = (c.x - a.x, a.right() - c.right());
+            assert!(left >= 0. && (left - right).abs() <= 1., "{w}: {left} {right}");
+            assert!(c.w == w.min(1040.), "{w}: {}", c.w);
+        }
+    }
 }

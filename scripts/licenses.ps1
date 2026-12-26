@@ -72,6 +72,11 @@ if ($missing) {
 foreach ($entry in $texts.GetEnumerator()) {
     [void]$out.Append("`n$('=' * 80)`n$($entry.Value -join ', ')`n$('=' * 80)`n`n$($entry.Key)`n")
 }
+# The fonts inside the program.
+foreach ($file in Get-ChildItem (Join-Path $root 'crates\ui\fonts\*-OFL.txt')) {
+    $name = "The font $($file.BaseName -replace '-OFL$') - OFL-1.1"
+    [void]$out.Append("`n$('=' * 80)`n$name`n$('=' * 80)`n`n$([IO.File]::ReadAllText($file.FullName).Replace("`r`n", "`n").Trim())`n")
+}
 [IO.File]::WriteAllText((Join-Path $root 'THIRD_PARTY_LICENSES.txt'), $out.ToString(), (New-Object Text.UTF8Encoding $false))
 "$($used.Count) libraries, $($texts.Count) different texts, $($missing.Count) without a file"
 $missing

@@ -155,35 +155,97 @@ fn home(ui: &mut Ui, m: &mut Model, area: Rect, h: Option<Arc<Home>>, broken: bo
 }
 
 fn banner(ui: &mut Ui, m: &mut Model, area: Rect, mixes: &[Card]) {
+    /// Between two mixes while they move.
+    const GAP: f32 = 16.;
+    /// So far a mix has to be pulled for the next one.
+    const ENOUGH: f32 = 60.;
     let theme = ui.theme;
     let turn = Duration::from_secs(9);
     let id = Id::new("banner");
     if !ui.is_visible(area) {
         return;
     }
-    let r = ui.blocker(id, area);
-    let hovered = r.hovered || ui.pointer.is_some_and(|p| area.contains(p));
-    if hovered || !ui.window_focused {
+    let count = mixes.len();
+    m.banner = m.banner.min(count - 1);
+    // All of it opens the mix or is pulled aside; its own buttons lie above.
+    let r = ui.swiped(id, area);
+    let glow = ui.glow(id, r.hovered);
+    if r.held || r.hovered || ui.pointer.is_some_and(|p| area.contains(p)) || !ui.window_focused {
         m.banner_at = ui.now;
     }
+    // How far the mix is from its place. After a change it comes from the side.
+    let (moved, step) = (id.with("moved"), area.w + GAP);
+    let pulled = ui.pointer.map_or(0., |p| p.0 - ui.press_place().0).clamp(-step, step);
     let waited = ui.now.saturating_duration_since(m.banner_at);
-    if waited > turn {
-        m.banner = (m.banner + 1) % mixes.len();
-        m.banner_at = ui.now;
-    } else if mixes.len() > 1 && ui.window_focused {
-        ui.repaint_in(turn - waited);
+    let (next, last) = ((m.banner + 1) % count, (m.banner + count - 1) % count);
+    let change = |ui: &mut Ui, m: &mut Model, forward: bool, from: f32| {
+        ui.glide_from(moved, from + if forward { step } else { -step });
+        (m.banner, m.banner_at) = (if forward { next } else { last }, ui.now);
+    };
+    if count > 1 {
+        if r.dragged {
+            ui.glide_from(moved, pulled);
+        } else if r.dropped && pulled.abs() > ENOUGH {
+            change(ui, m, pulled < 0., pulled);
+        } else if waited > turn {
+            change(ui, m, true, 0.);
+        } else if ui.window_focused {
+            ui.repaint_in(turn - waited);
+        }
     }
-    m.banner = m.banner.min(mixes.len() - 1);
+    let x = if r.dragged && count > 1 { pulled } else { ui.glide(moved, 0., 11.) };
     let mix = mixes[m.banner].clone();
+    if ui.is_wanted(id, &r) && !r.dragged {
+        m.prepare(&mix.uri);
+    }
+    // The others are ready before they are pulled in.
+    for other in mixes {
+        if let Some(url) = art_url(&other.art, area.h * 1.3) {
+            ui.pictures.get(url, banner_px(area));
+        }
+    }
+    ui.clipped(area, |ui| {
+        banner_mix(ui, m, area.moved(x, 0.), m.banner, &mix, glow);
+        if x != 0. && count > 1 {
+            let other = if x < 0. { m.banner + 1 } else { m.banner + count - 1 } % count;
+            banner_mix(ui, m, area.moved(if x < 0. { x + step } else { x - step }, 0.), other, &mixes[other], 0.);
+        }
+    });
+    for i in 0..count {
+        let center = (area.right() - 34. - (count - 1 - i) as f32 * 22., area.bottom() - 25.);
+        let b = ui.button(id.with(("dot", i)), rect(center.0 - 11., center.1 - 12., 22., 24.));
+        let on = i == m.banner;
+        ui.paint.circle(center, if on { 4.6 } else { 4.2 }, if on { theme.accent } else { Color::WHITE.alpha(if b.hovered { 0.75 } else { 0.42 }) });
+        if b.clicked && !on {
+            // There are three at most: each other one is a neighbour.
+            change(ui, m, i == next, 0.);
+            ui.repaint();
+        }
+    }
+    if r.clicked {
+        m.open_card(&mix);
+    }
+    if ui.right_clicked_in(area) {
+        open_menu(ui, m, Item::Card(mix));
+    }
+}
+
+/// How large the cover in the banner is asked for.
+fn banner_px(area: Rect) -> u32 {
+    (area.h * 1.5 * 1.2) as u32
+}
+
+/// One mix of the banner, with its buttons.
+fn banner_mix(ui: &mut Ui, m: &mut Model, area: Rect, i: usize, mix: &Card, glow: f32) {
+    let (theme, id) = (ui.theme, Id::new(("banner mix", i)));
     ui.paint.fill(area, 18., Color::hex(0x202022));
     if let Some(url) = art_url(&mix.art, area.h * 1.3) {
         // The cover at the right, fading into the dark.
         let side = area.h;
         let cover = rect(area.right() - side * 1.5, area.y, side * 1.5, area.h);
-        let px = (cover.w * 1.2) as u32;
-        if let Some(p) = ui.pictures.get(url, px) {
+        if let Some(p) = ui.pictures.get(url, banner_px(area)) {
             ui.clipped(cover, |ui| {
-                ui.paint.picture(rect(cover.x, cover.y, cover.w, cover.h), 18., p.id, p.size, Color::WHITE.alpha(0.8 * p.shown));
+                ui.paint.picture(rect(cover.x, cover.y, cover.w, cover.h), 18., p.id, p.size, Color::WHITE.alpha((0.8 + 0.2 * glow) * p.shown));
                 ui.paint.fill(rect(cover.x, cover.y, cover.w * 0.75, cover.h), 0., Fill::across(Color::hex(0x202022), Color::hex(0x202022).alpha(0.)));
             });
             if p.shown < 1. {
@@ -206,7 +268,7 @@ fn banner(ui: &mut Ui, m: &mut Model, area: Rect, mixes: &[Card]) {
     let playing = m.state.context_uri == mix.uri && m.state.is_playing();
     let (end, b) = text_button(ui, id.with("listen"), x, area.y + 227., Some(if playing { Icon::Pause } else { Icon::Play }), t(if playing { T::Pause } else { T::Listen }), true);
     if b.clicked {
-        m.play_card(&mix);
+        m.play_card(mix);
     }
     let plus = rect(end + 12., area.y + 225., 44., 44.);
     let saved = m.is_saved(&mix.uri) == Some(true);
@@ -217,17 +279,6 @@ fn banner(ui: &mut Ui, m: &mut Model, area: Rect, mixes: &[Card]) {
     ui.tip(id.with("plus"), &b, plus, t(if saved { T::RemoveFromLibrary } else { T::AddToLibrary }));
     if b.clicked {
         m.set_saved(&mix.uri, !saved);
-    }
-    for i in 0..mixes.len() {
-        let center = (area.right() - 34. - (mixes.len() - 1 - i) as f32 * 22., area.bottom() - 25.);
-        let dot = id.with(("dot", i));
-        let b = ui.button(dot, rect(center.0 - 11., center.1 - 12., 22., 24.));
-        let on = i == m.banner;
-        ui.paint.circle(center, if on { 4.6 } else { 4.2 }, if on { theme.accent } else { Color::WHITE.alpha(if b.hovered { 0.75 } else { 0.42 }) });
-        if b.clicked {
-            m.banner = i;
-            m.banner_at = ui.now;
-        }
     }
 }
 
@@ -245,7 +296,9 @@ fn recent_row(ui: &mut Ui, m: &mut Model, id: Id, row: Rect, r: &Recent, date: b
     }
     ui.cover(cover, if r.card.kind.is_round() { 23. } else { 7. }, art_url(&r.card.art, 46.), icon_of(r.card.kind));
     let half = if row.w > 560. { row.w * 0.45 } else if date { row.w * 0.7 } else { row.w - 44. };
-    ui.paint.text(rect(row.x + 68., row.y + 12., half - 68., 20.), name_of(&r.card), Font::medium(14.5), theme.text);
+    // A folder or an artist has nothing below the name: then the name is in the middle.
+    let name = if r.card.subtitle.is_empty() { rect(row.x + 68., row.y, half - 68., row.h) } else { rect(row.x + 68., row.y + 12., half - 68., 20.) };
+    ui.paint.text(name, name_of(&r.card), Font::medium(14.5), theme.text);
     ui.paint.text(rect(row.x + 68., row.y + 32., half - 68., 18.), &r.card.subtitle, Font::regular(12.5), theme.second);
     if row.w > 560. {
         ui.paint.text(rect(row.x + row.w * 0.47, row.y, 160., row.h), texts::kind(r.card.kind), Font::regular(13.), theme.second);
