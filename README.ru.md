@@ -2,13 +2,13 @@
 
 <img src="emblem/motter.png" width="128" alt="">
 
-<h1>Motter Player</h1>
+<h1>RE:ZONE</h1>
 
 <p>Лёгкий плеер для Spotify на компьютере. Чёрный, оранжевый, без лишнего.</p>
 
-<p><a href="https://github.com/r1pperI/motter-player/releases/latest"><b>Скачать для Windows и Mac</b></a></p>
+<p><a href="https://github.com/r1pperI/rezone/releases/latest"><b>Скачать для Windows и Mac</b></a></p>
 
-<p><a href="https://github.com/r1pperI/motter-player/actions/workflows/build.yml"><img src="https://github.com/r1pperI/motter-player/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a></p>
+<p><a href="https://github.com/r1pperI/rezone/actions/workflows/build.yml"><img src="https://github.com/r1pperI/rezone/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a></p>
 
 <p><a href="README.md">Українська</a> · <a href="README.en.md">English</a></p>
 
@@ -40,7 +40,7 @@
 
 - Windows 10 или 11 (64 бита) или Mac с процессором Apple.
 - Spotify Premium.
-- Spotify Soloist, маленькая программа от Spotify, которая и играет музыку. Motter Player сам скачает её у Spotify и проверит подпись. Ключ вы создаёте на странице Spotify.
+- Spotify Soloist, маленькая программа от Spotify, которая и играет музыку. RE:ZONE сам скачает её у Spotify и проверит подпись. Ключ вы создаёте на странице Spotify.
 
 Без Premium можно слушать только свои файлы.
 
@@ -48,7 +48,7 @@
 
 1. Откройте программу и выберите язык.
 2. Войдите: программа покажет код, а вы подтвердите его на странице Spotify. Пароль в программу не вводится.
-3. На главной пройдите три шага: установите Soloist, вставьте ключ, выберите Motter Player в приложении Spotify на телефоне.
+3. На главной пройдите три шага: установите Soloist, вставьте ключ, выберите RE:ZONE в приложении Spotify на телефоне.
 
 У программы нет платной подписи, поэтому при первом запуске система предупредит:
 

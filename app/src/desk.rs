@@ -45,6 +45,8 @@ type Tell = Arc<dyn Fn(Wanted) + Send + Sync>;
 
 const CHANGED: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
+/// From the Setup, which also has this number: the program has to end, not only to hide.
+const END: u32 = WM_APP + 3;
 const COMMANDS: [Wanted; 5] = [Wanted::Show, Wanted::TogglePause, Wanted::Next, Wanted::Previous, Wanted::Quit];
 
 struct Hidden {
@@ -306,6 +308,9 @@ unsafe extern "system" fn answer(window: HWND, message: u32, w: WPARAM, l: LPARA
             }
             _ => {}
         },
+        END => with(&mut |h| (h.tell)(Wanted::Quit)),
+        // Windows shuts down, or a Setup wants the files.
+        WM_ENDSESSION if w != 0 => with(&mut |h| (h.tell)(Wanted::Quit)),
         WM_CLOSE => {
             with(&mut |h| h.show_tray(window, &Now::default()));
             // SAFETY: the window belongs to this thread.
@@ -340,10 +345,28 @@ mod tests {
     fn the_icon_file_has_a_picture_for_every_size() {
         let file = include_bytes!("../../emblem/motter.ico");
         for side in [16, 20, 32, 33, 256, 999] {
-            assert!(icon_bytes(file, side).unwrap().starts_with(b"\x89PNG"), "{side}");
+            let picture = icon_bytes(file, side).unwrap();
+            // The largest is a PNG, the others begin with the length of a bitmap's head.
+            assert!(picture.starts_with(b"\x89PNG") || picture.starts_with(&[40, 0, 0, 0]), "{side}");
         }
         assert_eq!(icon_bytes(&file[..20], 16), None);
         assert_eq!(icon_bytes(b"", 16), None);
+    }
+
+    /// Otherwise the program hides beside the clock, and the Setup cannot replace it.
+    #[test]
+    fn a_setup_can_end_the_program() {
+        let (sender, wanted) = std::sync::mpsc::channel();
+        let desk = Desk::start(sender, || ());
+        let since = std::time::Instant::now();
+        while desk.window.load(Ordering::Acquire) == 0 && since.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for (message, w) in [(END, 0), (WM_ENDSESSION, 1)] {
+            // SAFETY: a message with plain numbers to a window of this program.
+            unsafe { PostMessageW(desk.window.load(Ordering::Acquire) as HWND, message, w, 0) };
+            assert!(matches!(wanted.recv_timeout(std::time::Duration::from_secs(10)), Ok(Wanted::Quit)));
+        }
     }
 
     #[test]

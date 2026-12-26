@@ -8,6 +8,7 @@ use crate::session::{operations, Session};
 use crate::spelling;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const QUERIES: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
@@ -35,7 +36,11 @@ pub fn client() -> reqwest::Client {
             reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
-                .pool_idle_timeout(Duration::from_secs(60))
+                // A new connection takes longer than an answer. One that broke meanwhile, such as
+                // after the computer slept, is noticed by the pings and replaced.
+                .pool_idle_timeout(Duration::from_secs(300))
+                .http2_keep_alive_interval(Duration::from_secs(8))
+                .http2_keep_alive_timeout(Duration::from_secs(5))
                 .build()
                 .expect("the settings are fixed")
         })
@@ -220,9 +225,27 @@ impl Api {
     }
 
     async fn search_as(&self, term: &str) -> Result<SearchResults, Error> {
-        match self.search_with(term, BEST).await {
-            // More than Spotify's own program asks for might be refused.
-            Err(Error::Query(_) | Error::Status(400)) => self.search_with(term, 5).await,
+        // More than Spotify's own program asks for might be refused. Then it isn't tried again.
+        static REFUSED: AtomicBool = AtomicBool::new(false);
+        if !REFUSED.load(Ordering::Relaxed) {
+            match self.search_with(term, BEST).await {
+                Err(Error::Query(_) | Error::Status(400)) => {}
+                answer => return answer,
+            }
+        }
+        let answer = self.search_with(term, 5).await;
+        REFUSED.fetch_or(answer.is_ok(), Ordering::Relaxed);
+        answer
+    }
+
+    /// A part of a list of songs. If so many at once are refused, it asks for fewer.
+    async fn songs(&self, operation: &str, mut variables: Value, limit: usize) -> Result<Value, Error> {
+        variables["limit"] = limit.into();
+        match self.query(operation, variables.clone()).await {
+            Err(Error::Query(_) | Error::Status(400)) if limit > FIRST_TRACKS => {
+                variables["limit"] = FIRST_TRACKS.into();
+                self.query(operation, variables).await
+            }
             answer => answer,
         }
     }
@@ -305,13 +328,13 @@ impl Api {
     }
 
     pub async fn playlist(&self, uri: &str, offset: usize, limit: usize) -> Result<Playlist, Error> {
-        let variables = json!({ "uri": uri, "offset": offset, "limit": limit, "enableWatchFeedEntrypoint": false, "includeEpisodeContentRatingsV2": false });
-        let data = self.query("fetchPlaylist", variables).await?;
+        let variables = json!({ "uri": uri, "offset": offset, "enableWatchFeedEntrypoint": false, "includeEpisodeContentRatingsV2": false });
+        let data = self.songs("fetchPlaylist", variables, limit).await?;
         parse::playlist(&data, offset, &self.session.username()).ok_or(Error::Answer("no playlist"))
     }
 
     pub async fn liked_songs(&self, offset: usize, limit: usize) -> Result<Page<Track>, Error> {
-        let trouble = match self.query("fetchLibraryTracks", json!({ "offset": offset, "limit": limit })).await {
+        let trouble = match self.songs("fetchLibraryTracks", json!({ "offset": offset }), limit).await {
             Ok(data) => match parse::liked_songs(&data, offset) {
                 Some(page) => return Ok(page),
                 None => Error::Answer("no songs"),
@@ -767,11 +790,14 @@ mod tests {
 
     #[tokio::test]
     async fn liked_songs_come_from_the_playlist_if_need_be() {
-        let (api, _server, _dir) = api(vec![
+        let (api, server, _dir) = api(vec![
+            (200, r#"{"errors":[{"message":"gone"}]}"#),
             (200, r#"{"errors":[{"message":"gone"}]}"#),
             (200, r#"{"data":{"playlistV2":{"__typename":"Playlist","name":"Liked","content":{"totalCount":1,"items":[{"uid":"1","itemV2":{"data":{"__typename":"Track","uri":"spotify:track:a","name":"Song"}}}]}}}}"#),
         ]).await;
         assert_eq!(api.liked_songs(0, TRACKS).await.unwrap().items[0].title, "Song");
+        // So many at once may have been the trouble.
+        assert_eq!([0, 1].map(|i| sent(&server, i)["variables"]["limit"].clone()), [json!(TRACKS), json!(FIRST_TRACKS)]);
     }
 
     #[test]

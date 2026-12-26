@@ -33,7 +33,8 @@ try {
             $id = $todo.Pop()
             if ($seen[$id]) { continue }
             $seen[$id] = $true
-            if ($about[$id].source) { $used[$id] = $about[$id] }
+            # Those in vendor/ have no source, but are not ours either.
+            if ($data.workspace_members -notcontains $id) { $used[$id] = $about[$id] }
             foreach ($dep in $nodes[$id].deps) {
                 if ($dep.dep_kinds | Where-Object { $null -eq $_.kind }) { $todo.Push($dep.pkg) }
             }

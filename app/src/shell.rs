@@ -193,7 +193,10 @@ fn left_column(ui: &mut Ui, m: &mut Model, area: Rect, folded: bool, emblem: Opt
         let glow = ui.glow(id, r.hovered);
         let on = m.route == route;
         if on || glow > 0. {
-            ui.paint.fill(row.pad(0., 3.), 9., Color::WHITE.alpha(if on { 0.12 } else { 0.06 * glow }));
+            ui.paint.fill(row.pad(0., 3.), 9., Color::WHITE.alpha(if r.held { 0.16 } else if on { 0.12 } else { 0.06 * glow }));
+        }
+        if ui.is_wanted(id, &r) {
+            m.prepare_page(route.clone());
         }
         if on {
             ui.paint.fill(rect(area.x, y + 12., 3., 24.), 1.5, theme.accent);
@@ -238,6 +241,7 @@ fn left_column(ui: &mut Ui, m: &mut Model, area: Rect, folded: bool, emblem: Opt
             m.settings.column = x.clamp(200., 420.);
         }
         m.settings.save_soon();
+        ui.repaint();
     }
     if r.double_clicked {
         m.settings.column_folded ^= true;
@@ -254,7 +258,8 @@ fn library_list(ui: &mut Ui, m: &mut Model, area: Rect, folded: bool) {
     const HIGH: f32 = 58.;
     let theme = ui.theme;
     let id = Id::new("library list");
-    let items = match &m.library {
+    let library = m.library.clone();
+    let items = match &library {
         Load::Ready(items) => pages::ordered(items, m.settings.order),
         Load::Waiting => {
             for i in 0..((area.h / HIGH) as usize).min(8) {
@@ -296,7 +301,10 @@ fn library_list(ui: &mut Ui, m: &mut Model, area: Rect, folded: bool) {
                 }
             }
         } else if on || glow > 0. {
-            ui.paint.fill(row, 10., Color::WHITE.alpha(if on { 0.16 } else { 0.06 * glow }));
+            ui.paint.fill(row, 10., Color::WHITE.alpha(if r.held { 0.2 } else if on { 0.16 } else { 0.06 * glow }));
+        }
+        if ui.is_wanted(own, &r) {
+            m.prepare(&c.uri);
         }
         let cover = rect(area.x + if folded { (area.w - 46.) / 2. } else { 16. }, row.y + 6., 46., 46.);
         if c.kind == Kind::Folder {
@@ -307,10 +315,10 @@ fn library_list(ui: &mut Ui, m: &mut Model, area: Rect, folded: bool) {
         }
         let playing = m.state.context_uri == c.uri && m.state.now_playing.is_some();
         if folded {
-            ui.tip(own, &r, row, &c.title);
+            ui.tip(own, &r, row, name_of(c));
         } else {
             let room = row.right() - area.x - 84. - if item.pinned || playing { 20. } else { 0. };
-            ui.paint.text(rect(area.x + 74., row.y, room, HIGH), &c.title, Font::medium(14.5), if playing { theme.accent } else { theme.text });
+            ui.paint.text(rect(area.x + 74., row.y, room, HIGH), name_of(c), Font::medium(14.5), if playing { theme.accent } else { theme.text });
             let mark = rect(row.right() - 26., row.y, 20., HIGH);
             if playing && m.state.is_playing() {
                 ui.paint.icon(mark, Icon::Wave, 14., theme.accent);
@@ -570,6 +578,9 @@ fn suggestion_list(ui: &mut Ui, m: &mut Model, field: Rect, typed: bool) {
 fn suggestion(ui: &mut Ui, m: &mut Model, id: Id, row: Rect, card: Option<&Card>, typed: bool, chosen: bool) {
     let theme = ui.theme;
     let r = ui.button(id, row);
+    if let Some(c) = card.filter(|c| c.track.is_none() && ui.is_wanted(id, &r)) {
+        m.prepare(&c.uri);
+    }
     let lit = ui.is_over(row);
     if lit || chosen {
         ui.paint.fill(row, 8., theme.button);
@@ -755,7 +766,7 @@ fn player_bar(ui: &mut Ui, m: &mut Model, bar: Rect) {
         }
         artists(ui, m, Id::new("bar artists"), rect(102., bar.y + 54., room, 20.), track, Font::regular(12.5), theme.second);
         if with_heart {
-            heart(ui, m, Id::new("bar heart"), rect(102. + w + 10., bar.y + 37., 30., 30.), &track.uri, 17., true);
+            heart(ui, m, Id::new("bar heart"), rect(102. + w + 4., bar.y + 28., 30., 30.), &track.uri, 17., true);
         }
         if ui.right_clicked_in(rect(bar.x, bar.y, left_room, bar.h)) {
             open_menu(ui, m, Item::Song { track: track.clone(), playlist: None, index: 0 });
@@ -1075,7 +1086,7 @@ fn details(ui: &mut Ui, m: &mut Model, area: Rect) {
     };
     fact(ui, T::Album, track.album.as_ref().map_or("", |a| &a.name));
     fact(ui, T::Plays, &track.plays.map_or(String::new(), texts::number));
-    fact(ui, T::Sound, &m.state.format_label);
+    fact(ui, T::Sound, &texts::quality(&m.state.format_label));
     if track.uri.starts_with("spotify:track:") {
         y += 8.;
         if text_button(ui, id.with("credits"), x, y, Some(Icon::Info), t(T::Credits), false).1.clicked {

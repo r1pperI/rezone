@@ -1,7 +1,7 @@
 //! The window of the system: gives its events to a [`Ui`] and draws when something changed.
 
 use crate::geometry::Color;
-use crate::gpu::Gpu;
+use crate::gpu::{Ahead, Gpu};
 use crate::ui::{Button, Cursor, Event, Key, KeyPress, Ui, WindowCommand};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -52,24 +52,26 @@ pub struct Options {
 }
 
 /// Asks for a new frame, from any thread.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Waker {
-    proxy: EventLoopProxy<()>,
+    /// `None` in tests, where there is no window.
+    proxy: Option<EventLoopProxy<()>>,
     asked: Arc<AtomicBool>,
 }
 
 impl Waker {
     pub fn wake(&self) {
         if !self.asked.swap(true, Ordering::AcqRel) {
-            let _ = self.proxy.send_event(());
+            let _ = self.proxy.as_ref().map(|p| p.send_event(()));
         }
     }
 }
 
 /// Runs the program until its window is closed.
 pub fn run(options: Options, make: impl FnOnce(Waker) -> Box<dyn App>) -> Result<(), String> {
+    let ahead = Some(Ahead::start());
     let events = EventLoop::<()>::with_user_event().build().map_err(|e| e.to_string())?;
-    let waker = Waker { proxy: events.create_proxy(), asked: Arc::default() };
+    let waker = Waker { proxy: Some(events.create_proxy()), asked: Arc::default() };
     let app = make(waker.clone());
     let mut shell = Shell {
         options,
@@ -77,6 +79,7 @@ pub fn run(options: Options, make: impl FnOnce(Waker) -> Box<dyn App>) -> Result
         ui: Ui::default(),
         asked: waker.asked,
         window: None,
+        ahead,
         gpu: None,
         modifiers: ModifiersState::empty(),
         next: None,
@@ -100,6 +103,7 @@ struct Shell {
     ui: Ui,
     asked: Arc<AtomicBool>,
     window: Option<Arc<Window>>,
+    ahead: Option<Ahead>,
     gpu: Option<Gpu>,
     modifiers: ModifiersState,
     /// When to draw next.
@@ -158,16 +162,33 @@ impl Shell {
         let window = Arc::new(events.create_window(wanted).map_err(|e| e.to_string())?);
         window.set_ime_allowed(true);
         let size = window.inner_size();
-        let mut gpu = Gpu::for_window(window.clone(), size.width, size.height)?;
-        gpu.background = o.background;
+        let background = o.background;
         self.ui.maximized = window.is_maximized();
-        (self.window, self.gpu) = (Some(window), Some(gpu));
+        self.window = Some(window.clone());
+        // Fonts are read and texts laid out while the graphics card gets ready.
+        self.build(size);
+        let ahead = self.ahead.take().unwrap_or_else(Ahead::start);
+        let mut gpu = Gpu::for_window(ahead, window, size.width, size.height)?;
+        gpu.background = background;
+        self.gpu = Some(gpu);
         // The first frame is there before the window is.
         self.draw();
         if let Some(window) = self.window.as_ref().filter(|_| !self.hidden) {
             window.set_visible(true);
         }
         Ok(())
+    }
+
+    fn build(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+        let scale = self.scale();
+        self.last = Instant::now();
+        for _ in 0..3 {
+            self.ui.begin((size.width as f32 / scale, size.height as f32 / scale), scale, Instant::now());
+            self.app.frame(&mut self.ui);
+            if !self.ui.end() {
+                break;
+            }
+        }
     }
 
     fn draw(&mut self) {
@@ -178,15 +199,7 @@ impl Shell {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        let scale = self.scale();
-        self.last = Instant::now();
-        for _ in 0..2 {
-            self.ui.begin((size.width as f32 / scale, size.height as f32 / scale), scale, Instant::now());
-            self.app.frame(&mut self.ui);
-            if !self.ui.end() {
-                break;
-            }
-        }
+        self.build(size);
         if let Some(gpu) = &mut self.gpu {
             gpu.resize(size.width, size.height);
             if !gpu.show(&mut self.ui.paint, || window.pre_present_notify()) {

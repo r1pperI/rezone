@@ -254,6 +254,10 @@ fn image(bytes: &[u8], s: Shape, large: bool) -> Option<Image> {
     Some(Image { width: width as u32, height: height as u32, rgba })
 }
 
+/// For tests that must not run beside each other.
+#[cfg(test)]
+pub static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +312,7 @@ mod tests {
 
     #[test]
     fn a_film_plays_the_right_way_up_and_rests_when_nobody_looks() {
+        let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
         let path = std::env::temp_dir().join(format!("motter-film-{}.mp4", std::process::id()));
         // SAFETY: COM stays on for this thread.
         unsafe {

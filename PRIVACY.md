@@ -1,6 +1,6 @@
 # Privacy policy
 
-Motter Player has no servers of its own. It collects no statistics, shows no advertising and sends nothing to its author.
+RE:ZONE has no servers of its own. It collects no statistics, shows no advertising and sends nothing to its author.
 
 ## What stays on your computer
 
@@ -20,8 +20,8 @@ On Windows this is in `%LOCALAPPDATA%\motter-player`, on a Mac in `~/Library/App
 
 As with every connection on the internet, each of them sees your internet address.
 
-Lyrics from lrclib.net and the question for a new version cannot be switched off in version 0.1.0. A lyrics file (`.lrc`) beside a song of your own is used without asking anyone.
+Lyrics from lrclib.net and the question for a new version cannot be switched off yet. A lyrics file (`.lrc`) beside a song of your own is used without asking anyone.
 
 ## Questions
 
-Write them under [Issues](https://github.com/r1pperI/motter-player/issues). Please leave out anything private: everyone can read it.
+Write them under [Issues](https://github.com/r1pperI/rezone/issues). Please leave out anything private: everyone can read it.

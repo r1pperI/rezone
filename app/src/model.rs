@@ -26,6 +26,9 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// So many days before Soloist stops working the user is told to update it.
+const DAYS_TO_TELL: u32 = 10;
+
 pub type Job = Box<dyn FnOnce(&mut Model, &mut Ui) + Send>;
 
 #[derive(Clone, Debug, Default)]
@@ -203,6 +206,8 @@ pub struct Search {
     pub list: Vec<Card>,
     /// Grows with every new list, so that each begins at its top.
     pub shown: u64,
+    /// Answers of a moment ago, for a word that is typed again.
+    known: Vec<(String, Arc<SearchResults>)>,
     serial: u64,
     more: bool,
 }
@@ -225,7 +230,8 @@ pub struct Film {
     pub seen: Option<Instant>,
 }
 
-impl Net {    /// What the DJ plays next. Songs that cannot be found are left out.
+impl Net {
+    /// What the DJ plays next. Songs that cannot be found are left out.
     async fn dj(&self, first: bool) -> Result<Vec<Track>, Error> {
         let next = if first { None } else { self.dj_next.lock().ok().and_then(|n| n.clone()) };
         if !first && next.is_none() {
@@ -261,6 +267,8 @@ pub struct Model {
     back: Vec<Route>,
     forward: Vec<Route>,
     pages: HashMap<Route, Entry>,
+    /// What was pressed to get to the page: its name and cover are there before its songs.
+    pub opening: Option<Card>,
     serial: u64,
     /// Counts what was asked to play, so that a late answer doesn't replace a newer choice.
     plays: u64,
@@ -306,6 +314,8 @@ pub struct Model {
     remember_at: Option<Instant>,
     /// The first page will be written down soon.
     keeps_seen: bool,
+    /// The user was told that Soloist needs an update soon.
+    told_days: bool,
     /// A newer version of the program, if there is one.
     pub newer: Option<update::Release>,
     pub updating: Install,
@@ -404,6 +414,7 @@ impl Model {
             back: Vec::new(),
             forward: Vec::new(),
             pages: HashMap::new(),
+            opening: None,
             serial: 0,
             plays: 0,
             rest: None,
@@ -445,6 +456,7 @@ impl Model {
             drag: None,
             remember_at: None,
             keeps_seen: false,
+            told_days: false,
             newer: None,
             updating: Install::Idle,
             quitting: false,
@@ -510,6 +522,8 @@ impl Model {
 
     fn run<R: Send + 'static, W: Future<Output = R> + Send + 'static>(&self, work: impl FnOnce(Arc<Net>) -> W, done: impl FnOnce(&mut Model, &mut Ui, R) + Send + 'static) {
         if let Some(net) = &self.net {
+            // Some work, such as waiting, may only be made where the runtime is known.
+            let _known = net.handle.enter();
             net.run(work(net.clone()), done);
         }
     }
@@ -528,6 +542,9 @@ impl Model {
                 if let Some(error) = new.error.as_ref().filter(|e| self.state.error.as_ref() != Some(e)) {
                     self.toast = Some((format!("{} {error}", t(T::CantPlay)), ui.now));
                 }
+                if new.soloist.days_left.is_some_and(|d| d <= DAYS_TO_TELL) && !std::mem::replace(&mut self.told_days, true) {
+                    self.say(crate::texts::soloist_days(new.soloist.days_left.unwrap_or(0)) + ". " + t(T::SoloistUpdateSoon));
+                }
                 self.state = new;
                 if changed || self.remember_at.is_none() {
                     self.remember_at = Some(ui.now + Duration::from_secs(if changed { 2 } else { 20 }));
@@ -535,8 +552,11 @@ impl Model {
             }
         }
         if self.remember_at.is_some_and(|at| at <= ui.now) {
-            self.remember();
             self.remember_at = None;
+            if let (Some(net), Some(s)) = (&self.net, self.player.as_ref().map(Player::snapshot).filter(|s| s.now_playing.is_some())) {
+                let turn = Remembered::turn();
+                net.handle.spawn_blocking(move || Remembered::save(&s, turn));
+            }
         }
         self.follow_search(ui);
         self.follow_song();
@@ -735,6 +755,8 @@ impl Model {
             Ok(items) => {
                 m.library = Load::Ready(Arc::new(items));
                 m.keep_seen();
+                // The button for it is always there.
+                m.prepare_page(Route::Liked);
             }
             Err(_) if m.library.ready().is_none() => m.library = Load::Failed,
             Err(_) => {}
@@ -794,17 +816,43 @@ impl Model {
         }
     }
 
+    /// What was looked at long ago goes. Never the page that is shown, or will be.
+    fn make_room(&mut self, route: &Route) {
+        while self.pages.len() > 30 {
+            let old = self.pages.iter().filter(|(r, _)| *r != route && **r != self.route).min_by_key(|(_, e)| e.asked).map(|(r, _)| r.clone());
+            let Some(old) = old else { return };
+            self.pages.remove(&old);
+        }
+    }
+
+    /// Asks for a page that will probably be opened, so that it is there when it is.
+    pub fn prepare(&mut self, uri: &str) {
+        if let Some(route) = Route::of_uri(uri) {
+            self.prepare_page(route);
+        }
+    }
+
+    pub fn prepare_page(&mut self, route: Route) {
+        if !self.signed_in || !matches!(route, Route::Liked | Route::Playlist(_) | Route::Album(_) | Route::Artist(_)) || self.pages.contains_key(&route) {
+            return;
+        }
+        // Never many at once: the page that is open comes first.
+        let waits = self.pages.iter().filter(|(r, e)| **r != self.route && matches!(e.content, Load::Waiting)).count();
+        if waits < 2 {
+            self.make_room(&route);
+            self.reload(route);
+        }
+    }
+
     fn open_route(&mut self, route: Route) {
         self.song_text.clear();
-        if self.pages.len() > 24 {
-            // What was looked at long ago goes. Never the page that is shown.
-            if let Some(old) = self.pages.iter().filter(|(r, _)| **r != route).min_by_key(|(_, e)| e.asked).map(|(r, _)| r.clone()) {
-                self.pages.remove(&old);
-            }
-        }
+        self.make_room(&route);
         let fresh = Duration::from_secs(if route == Route::Home { 600 } else { 120 });
         if self.pages.get(&route).is_none_or(|e| e.asked.elapsed() > fresh || matches!(e.content, Load::Failed)) {
             self.reload(route);
+        } else if matches!(route, Route::Liked | Route::Playlist(_) | Route::Album(_)) {
+            // Only its first songs, if it was prepared.
+            self.load_more(route);
         }
     }
 
@@ -876,7 +924,9 @@ impl Model {
                 if route == Route::Home && !failed {
                     m.keep_seen();
                 }
-                m.load_more(route);
+                if route == m.route {
+                    m.load_more(route);
+                }
             },
         );
     }
@@ -967,9 +1017,9 @@ impl Model {
 
     fn follow_search(&mut self, ui: &mut Ui) {
         let Some(at) = self.search.changed else { return };
-        let wait = Duration::from_millis(280);
-        if ui.now.saturating_duration_since(at) < wait {
-            return ui.repaint_in(wait);
+        let (wait, waited) = (Duration::from_millis(160), ui.now.saturating_duration_since(at));
+        if waited < wait {
+            return ui.repaint_in(wait - waited);
         }
         self.ask_search();
     }
@@ -991,14 +1041,29 @@ impl Model {
         self.search.serial += 1;
         let serial = self.search.serial;
         (self.search.term, self.search.results, self.search.kind) = (term.clone(), Load::Waiting, None);
+        let word = term.to_lowercase();
+        if let Some(found) = self.search.known.iter().find(|k| k.0 == word).map(|k| k.1.clone()) {
+            return self.put_found(Load::Ready(found));
+        }
         self.run(|n| async move { n.api.search(&term).await }, move |m, _, answer| {
+            let found = Load::of(answer.map(Arc::new));
+            if let Some(found) = found.ready().filter(|_| m.signed_in) {
+                if m.search.known.len() >= 40 {
+                    m.search.known.remove(0);
+                }
+                m.search.known.push((word, found.clone()));
+            }
             if m.search.serial == serial {
-                m.search.list = answer.as_ref().map_or(Vec::new(), |r| r.mixed(30));
-                m.search.shown += 1;
-                m.search.chosen = None;
-                m.search.results = Load::of(answer.map(Arc::new));
+                m.put_found(found);
             }
         });
+    }
+
+    fn put_found(&mut self, found: Load<Arc<SearchResults>>) {
+        self.search.list = found.ready().map_or(Vec::new(), |r| r.mixed(30));
+        self.search.shown += 1;
+        self.search.chosen = None;
+        self.search.results = found;
     }
 
     /// More of the kind that is shown.
@@ -1047,6 +1112,7 @@ impl Model {
     }
 
     pub fn open_card(&mut self, card: &Card) {
+        self.opening = Some(card.clone());
         match &card.track {
             Some(track) if card.kind != Kind::Episode => self.play_songs(track.title.clone(), track.uri.clone(), vec![(**track).clone()], 0),
             _ if card.uri.contains(":folder:") => self.go(Route::Folder(card.uri.clone())),
@@ -1310,7 +1376,7 @@ impl Model {
         self.settings.save_now();
         // Not what plays on another device.
         if let Some(s) = self.player.as_ref().map(Player::snapshot).filter(|s| s.now_playing.is_some()) {
-            Remembered::save(&s);
+            Remembered::save(&s, Remembered::turn());
         }
     }
 
@@ -1829,6 +1895,25 @@ mod tests {
         assert_eq!(m.seen(), seen);
         m.leave();
         assert_eq!(m.seen(), Seen::default(), "nothing stays for another account");
+    }
+
+    /// Without the runtime on this thread, as in the program.
+    #[test]
+    fn answers_of_spotify_are_kept_for_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let session = Session::at(motter_core::api::client(), String::new(), dir.path().join("session.json"));
+        let (jobs, rx) = std::sync::mpsc::channel();
+        let net = Net { handle: runtime.handle().clone(), api: Api::new(session), pictures: Pictures::default(), jobs, waker: Waker::default(), dj_next: Default::default() };
+        let mut m = Model::quiet(Settings::default());
+        (m.net, m.signed_in) = (Some(Arc::new(net)), true);
+        let mut ui = Ui::default();
+        m.keep_seen();
+        assert!(m.keeps_seen);
+        let next = || rx.recv_timeout(Duration::from_secs(20)).expect("an answer");
+        next()(&mut m, &mut ui);
+        assert!(!m.keeps_seen, "it is written now");
+        next()(&mut m, &mut ui);
     }
 
     #[test]

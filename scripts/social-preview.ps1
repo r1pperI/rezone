@@ -59,8 +59,8 @@ function Write-Line([string]$Text, [string]$Family, [string]$Style, [single]$Siz
     $g.DrawString($Text, $font, (New-Object Drawing.SolidBrush $Color), $X, $Y, $plain)
     $font.Dispose()
 }
-Write-Line 'MOTTER' 'Segoe UI Black' 'Italic' 96 ([Drawing.Color]::White) 70 246
-Write-Line 'PLAYER' 'Segoe UI Black' 'Italic' 96 $accent 70 336
+Write-Line 'RE:' 'Segoe UI Black' 'Italic' 96 ([Drawing.Color]::White) 70 246
+Write-Line 'ZONE' 'Segoe UI Black' 'Italic' 96 $accent 70 336
 Write-Line 'A light Spotify player' 'Segoe UI Semibold' 'Regular' 32 ([Drawing.Color]::White) 74 466
 Write-Line 'for Windows and Mac' 'Segoe UI Semibold' 'Regular' 32 ([Drawing.Color]::White) 74 506
 Write-Line "Unofficial  $([char]0xB7)  Open source  $([char]0xB7)  Rust" 'Segoe UI' 'Regular' 22 $second 74 560

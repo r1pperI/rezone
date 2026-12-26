@@ -142,6 +142,7 @@ texts! {
     Refresh: "Оновити", "Refresh", "Обновить", "Odśwież", "Aktualisieren", "Actualizar";
     Update: "Оновити", "Update", "Обновить", "Aktualizuj", "Aktualisieren", "Actualizar";
     Updates: "Оновлення", "Updates", "Обновления", "Aktualizacje", "Updates", "Actualizaciones";
+    Broken: "У програмі сталася помилка, і вона мусить закритися. Причину записано у файл:", "Something in the program broke, and it has to close. The reason is in this file:", "В программе произошла ошибка, и она должна закрыться. Причина записана в файл:", "W programie wystąpił błąd i musi się zamknąć. Przyczyna jest w pliku:", "Im Programm ist ein Fehler aufgetreten, es muss schließen. Der Grund steht in dieser Datei:", "El programa ha fallado y tiene que cerrarse. La causa está en este archivo:";
     NewVersion: "Є нова версія {}", "Version {} is out", "Вышла версия {}", "Jest nowa wersja {}", "Version {} ist da", "Ya está la versión {}";
     Install: "Встановити", "Install", "Установить", "Zainstaluj", "Installieren", "Instalar";
     Restart: "Перезапустити", "Restart", "Перезапустить", "Uruchom ponownie", "Neu starten", "Reiniciar";
@@ -302,6 +303,16 @@ texts! {
     SoloistProgram: "Програма Soloist", "Soloist program", "Программа Soloist", "Program Soloist", "Programm Soloist", "Programa Soloist";
     OwnSoloist: "Soloist уже завантажено", "I already have Soloist", "Soloist уже скачан", "Mam już Soloist", "Ich habe Soloist schon", "Ya tengo Soloist";
     Status: "Стан", "Status", "Состояние", "Stan", "Status", "Estado";
+    SoloistDays: "Ця версія Soloist діє ще {}", "This version of Soloist works for {} more", "Эта версия Soloist действует ещё {}", "Ta wersja Soloist działa jeszcze {}", "Diese Soloist-Version läuft noch {}", "Esta versión de Soloist funciona {} más";
+    SoloistDaysWhy: "Spotify випускає кожну версію на 90 днів. Потім натисніть «Оновити» нижче. Вхід і підписка лишаться.", "Spotify makes each version for 90 days. Then press “Update” below. Your sign-in and plan stay.", "Spotify выпускает каждую версию на 90 дней. Потом нажмите «Обновить» ниже. Вход и подписка останутся.", "Spotify wydaje każdą wersję na 90 dni. Potem naciśnij „Aktualizuj” niżej. Konto i plan zostaną.", "Spotify gibt jede Version für 90 Tage heraus. Drücke danach unten „Aktualisieren“. Konto und Abo bleiben.", "Spotify hace cada versión para 90 días. Después pulsa «Actualizar» abajo. Tu cuenta y tu plan siguen igual.";
+    SoloistUpdateSoon: "Оновіть його в налаштуваннях.", "Update it in the settings.", "Обновите его в настройках.", "Zaktualizuj go w ustawieniach.", "Aktualisiere es in den Einstellungen.", "Actualízalo en los ajustes.";
+    SoundQuality: "Якість звуку", "Sound quality", "Качество звука", "Jakość dźwięku", "Tonqualität", "Calidad del sonido";
+    SoundQualityWhy: "Її обирає Spotify. Вибору якості в Soloist немає.", "Spotify chooses it. Soloist has no choice of quality.", "Его выбирает Spotify. Выбора качества в Soloist нет.", "Wybiera ją Spotify. Soloist nie ma wyboru jakości.", "Spotify wählt sie. Soloist bietet keine Auswahl.", "La elige Spotify. Soloist no permite elegirla.";
+    QualityLow: "Низька якість", "Low quality", "Низкое качество", "Niska jakość", "Niedrige Qualität", "Calidad baja";
+    QualityNormal: "Звичайна якість", "Normal quality", "Обычное качество", "Normalna jakość", "Normale Qualität", "Calidad normal";
+    QualityHigh: "Висока якість", "High quality", "Высокое качество", "Wysoka jakość", "Hohe Qualität", "Calidad alta";
+    QualityVeryHigh: "Дуже висока якість", "Very high quality", "Очень высокое качество", "Bardzo wysoka jakość", "Sehr hohe Qualität", "Calidad muy alta";
+    QualityLossless: "Без втрат", "Lossless", "Без потерь", "Bezstratna", "Verlustfrei", "Sin pérdidas";
     SoloistOff: "Вимкнено", "Off", "Выключен", "Wyłączony", "Aus", "Desactivado";
     SoloistNoProgram: "Не встановлено", "Not installed", "Не установлен", "Nie zainstalowano", "Nicht installiert", "No instalado";
     SoloistNoKey: "Потрібен ключ", "Needs a key", "Нужен ключ", "Potrzebny klucz", "Braucht einen Schlüssel", "Necesita una clave";
@@ -421,9 +432,20 @@ pub fn minutes(n: u64) -> String {
     counted(n, &F)
 }
 
-pub fn days_left(n: u64) -> String {
-    const F: Forms = [["день лишився", "дні лишилося", "днів лишилося"], ["day left", "", "days left"], ["день остался", "дня осталось", "дней осталось"], ["dzień pozostał", "dni pozostały", "dni pozostało"], ["Tag übrig", "", "Tage übrig"], ["día restante", "", "días restantes"]];
-    counted(n, &F)
+/// How long the installed Soloist goes on working.
+pub fn soloist_days(n: u32) -> String {
+    const F: Forms = [["день", "дні", "днів"], ["day", "", "days"], ["день", "дня", "дней"], ["dzień", "dni", "dni"], ["Tag", "", "Tage"], ["día", "", "días"]];
+    fill(T::SoloistDays, &counted(n.into(), &F))
+}
+
+/// The quality that Soloist tells, in the language of the program.
+pub fn quality(label: &str) -> String {
+    for (own, text) in [("Very high quality", T::QualityVeryHigh), ("High quality", T::QualityHigh), ("Normal quality", T::QualityNormal), ("Low quality", T::QualityLow), ("Lossless", T::QualityLossless)] {
+        if let Some(rest) = label.strip_prefix(own) {
+            return t(text).to_owned() + rest;
+        }
+    }
+    label.to_owned()
 }
 
 pub fn listeners(n: u64) -> String {

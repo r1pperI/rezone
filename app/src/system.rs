@@ -47,11 +47,29 @@ pub fn locale() -> String {
     }
 }
 
+/// What was chosen in the Setup, such as `uk`. It counts until the listener chooses in the program.
+pub fn setup_language() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (key, name) = (wide(&format!("Software\\{}", brand::FILE_NAME)), wide("Language"));
+        let mut value = [0u16; 16];
+        let mut size = size_of_val(&value) as u32;
+        // SAFETY: the texts end with 0, and the size is that of the buffer in bytes.
+        let failed = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), value.as_mut_ptr().cast(), &mut size) };
+        let end = value.iter().position(|c| *c == 0).unwrap_or(0);
+        (failed == 0 && end > 0).then(|| String::from_utf16_lossy(&value[..end]))
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Windows keeps the name of the program and its buttons on the task bar together by this.
 #[cfg(windows)]
 pub fn name_program() {
     use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-    let id: Vec<u16> = brand::NAME.replace(' ', ".").encode_utf16().chain([0]).collect();
+    let id: Vec<u16> = brand::FILE_NAME.encode_utf16().chain([0]).collect();
     // SAFETY: the text ends with 0.
     unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
 }
@@ -61,7 +79,7 @@ pub fn name_program() {
 pub fn start_with_system(on: bool) -> bool {
     use windows_sys::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (key, name) = (wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), wide(brand::NAME));
+    let (key, name) = (wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), wide(brand::FILE_NAME));
     let Ok(program) = std::env::current_exe() else { return false };
     let value = wide(&format!("\"{}\" --hidden", program.display()));
     // SAFETY: all texts end with 0, and the size is that of the value in bytes.

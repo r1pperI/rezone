@@ -1,4 +1,4 @@
-# Draws the pictures of the Setup's window, one set for every scale of the screen.
+﻿# Draws the pictures of the Setup's window, one set for every scale of the screen.
 # They lie on the color of the window, so that the edges are smooth without transparency.
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
@@ -41,6 +41,15 @@ foreach ($scale in 100, 125, 150, 175, 200, 225, 250, 300) {
     Save-Picture 'button' $scale 240 44 { param($g, $w, $h) $g.FillPath((New-Object Drawing.SolidBrush $accent), (New-Round 0 0 $w $h ($h / 2))) }
     Save-Picture 'track' $scale 240 4 { param($g, $w, $h) $g.FillPath((New-Object Drawing.SolidBrush $quiet), (New-Round 0 0 $w $h ($h / 2))) }
     Save-Picture 'line' $scale 240 4 { param($g, $w, $h) $g.FillPath((New-Object Drawing.SolidBrush $accent), (New-Round 0 0 $w $h ($h / 2))) }
+    # Only the color of the window, for the line with the folder.
+    Save-Picture 'plain' $scale 388 24 { }
+    # A language to choose, and the one that is used now.
+    Save-Picture 'choice' $scale 168 40 { param($g, $w, $h) $g.FillPath((New-Object Drawing.SolidBrush $quiet), (New-Round 0 0 $w $h ($h / 2))) }
+    Save-Picture 'chosen' $scale 168 40 {
+        param($g, $w, $h, $k)
+        $g.FillPath((New-Object Drawing.SolidBrush $quiet), (New-Round 0 0 $w $h ($h / 2)))
+        $g.DrawPath((New-Object Drawing.Pen $accent, ([single](2 * $k))), (New-Round $k $k ($w - 2 * $k) ($h - 2 * $k) ($h / 2 - $k)))
+    }
     # The box to tick has room for its text on the right.
     Save-Picture 'off' $scale 360 24 {
         param($g, $w, $h, $k)

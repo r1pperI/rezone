@@ -201,7 +201,7 @@ fn state(status: SoloistStatus) -> PlayerState {
         context_label: "Evening Walk".into(),
         context_uri: "spotify:playlist:0".into(),
         upcoming: Arc::new((1..12).map(|i| Upcoming { by_hand: i < 3, track: song(i) }).collect()),
-        format_label: "Spotify Soloist".into(),
+        format_label: "Very high quality".into(),
         soloist: SoloistInfo { status, version: "1.0".into(), days_left: Some(61), ..Default::default() },
         ..Default::default()
     }
@@ -367,7 +367,7 @@ const SCREENS: &[(&str, Change)] = &[
 ];
 
 /// Some frames, until everything that glides has arrived.
-fn draw(ui: &mut Ui, language: Language, change: Change, size: (f32, f32), scale: f32) {
+fn draw(ui: &mut Ui, language: Language, change: Change, size: (f32, f32), scale: f32) -> Model {
     set_language(language);
     let mut m = full(language);
     let mut now = Instant::now();
@@ -391,6 +391,7 @@ fn draw(ui: &mut Ui, language: Language, change: Change, size: (f32, f32), scale
         ui.end();
         now += Duration::from_millis(400);
     }
+    m
 }
 
 #[cfg(feature = "pictures")]
@@ -414,6 +415,62 @@ pub fn draw_all() {
             }
         }
     }
+}
+
+/// Prints how long each step of the start takes and what it needs in memory.
+#[cfg(feature = "pictures")]
+pub fn steps_of_the_start() {
+    let mut last = Instant::now();
+    let mut step = |name: &str| {
+        let took = last.elapsed().as_secs_f32() * 1000.;
+        println!("{name:34} {took:7.1} ms {:5} MB private", private_bytes() >> 20);
+        last = Instant::now();
+    };
+    step("nothing");
+    let mut m = full(Language::Russian);
+    step("model");
+    let mut ui = Ui::default();
+    step("fonts");
+    let size = (1340., 844.);
+    let mut frame = |ui: &mut Ui| {
+        ui.begin(size, 1., Instant::now());
+        shell::draw(ui, &mut m, None);
+        ui.end();
+    };
+    frame(&mut ui);
+    step("first frame, texts laid out");
+    frame(&mut ui);
+    step("second frame");
+    let mut gpu = gpu::Gpu::for_pictures().expect("no graphics");
+    step("graphics card");
+    let _ = gpu.picture(&mut ui.paint, 1340, 844);
+    step("first picture");
+    drop(gpu);
+    step("without the graphics card");
+}
+
+#[cfg(feature = "pictures")]
+fn private_bytes() -> usize {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        rest: [usize; 9],
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
+        }
+        let mut c = Counters { size: size_of::<Counters>() as u32, ..Default::default() };
+        // SAFETY: -1 is this process, and the size is that of the struct, which Windows knows.
+        unsafe { K32GetProcessMemoryInfo(-1, &mut c, c.size) };
+        c.rest[8]
+    }
+    #[cfg(not(windows))]
+    Counters::default().rest[8]
 }
 
 /// Scrolls long pages in a real window by itself and prints how evenly the frames came.
@@ -606,6 +663,69 @@ mod tests {
         frame(&mut m, &[Event::Press(Button::Left)], false);
         frame(&mut m, &[Event::Release(Button::Left)], false);
         assert!(!m.search.open);
+    }
+
+    /// Presses everything that can be pressed on every screen, one after another. What the press
+    /// changed has to be seen at once, not when something else asks for the next frame.
+    #[test]
+    fn every_button_answers_at_once() {
+        // It needs the whole processor, and the film is measured by the clock.
+        let _alone = crate::video::ALONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        set_language(Language::English);
+        // These act outside the window: the browser, the start of the system, the stored key.
+        let quiet: Vec<_> = SCREENS.iter().filter(|s| !["start", "soloist", "settings", "artist"].iter().any(|n| s.0.starts_with(n))).collect();
+        let part = |n: usize| {
+            let (mut ui, mut late, mut times) = (Ui::default(), Vec::new(), Vec::new());
+            // Whatever glides asks for frames too, and would hide it.
+            ui.still = true;
+            for (name, change) in quiet.iter().skip(n).step_by(6) {
+                let size = if *name == "mini" { (360., 150.) } else { (1340., 844.) };
+                draw(&mut ui, Language::English, *change, size, 1.);
+                for (i, at) in ui.buttons().into_iter().enumerate() {
+                    let mut m = draw(&mut ui, Language::English, *change, size, 1.);
+                    // Nothing moves by itself.
+                    m.state = Arc::new(PlayerState { playing: false, ..(*m.state).clone() });
+                    let mut now = ui.now;
+                    let mut frame = |m: &mut Model, event: Option<Event>, wait: u64| {
+                        event.map(|e| ui.event(e));
+                        now += Duration::from_millis(wait);
+                        // As the window does it.
+                        for _ in 0..3 {
+                            ui.begin(size, 1., now);
+                            shell::draw(&mut ui, m, None);
+                            ui.pictures.wanted.clear();
+                            if !ui.end() {
+                                break;
+                            }
+                        }
+                        (ui.goes_on(), ui.look())
+                    };
+                    for _ in 0..3 {
+                        frame(&mut m, Some(Event::PointerMoved(at.0, at.1)), 1000);
+                    }
+                    frame(&mut m, Some(Event::Press(Button::Left)), 60);
+                    let since = Instant::now();
+                    let (goes_on, shown) = frame(&mut m, Some(Event::Release(Button::Left)), 60);
+                    times.push(since.elapsed().as_secs_f32() * 1000.);
+                    if !goes_on && frame(&mut m, None, 0).1 != shown {
+                        late.push(format!("{name} {i} at {at:?}"));
+                    }
+                    ui.event(Event::PointerLeft);
+                }
+            }
+            (late, times)
+        };
+        let results: Vec<(Vec<String>, Vec<f32>)> = std::thread::scope(|s| {
+            let parts: Vec<_> = (0..6).map(|n| s.spawn(move || part(n))).collect();
+            parts.into_iter().map(|p| p.join().unwrap()).collect()
+        });
+        let late: Vec<&String> = results.iter().flat_map(|r| &r.0).collect();
+        let mut times: Vec<f32> = results.iter().flat_map(|r| r.1.clone()).collect();
+        times.sort_by(f32::total_cmp);
+        println!("{} buttons, {} late, a press takes {:.1} ms, the slowest {:.1} ms", times.len(), late.len(), times[times.len() / 2], times[times.len() - 1]);
+        assert!(times.len() > 500);
+        assert!(late.is_empty(), "{} of {} buttons answer late:\n{late:#?}", late.len(), times.len());
     }
 
     #[test]

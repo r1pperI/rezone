@@ -107,19 +107,41 @@ fn instance() -> wgpu::Instance {
     wgpu::Instance::new(options)
 }
 
+/// The format of nearly every window.
+const USUAL: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+/// The graphics card gets ready while the window is still being made: that takes the longest.
+pub struct Ahead(std::thread::JoinHandle<Result<(wgpu::Instance, wgpu::Adapter, Gpu), String>>);
+
+impl Ahead {
+    pub fn start() -> Self {
+        Self(std::thread::spawn(|| {
+            let instance = instance();
+            let adapter = adapter(&instance, None)?;
+            let gpu = Gpu::new(&adapter, USUAL)?;
+            Ok((instance, adapter, gpu))
+        }))
+    }
+}
+
 impl Gpu {
     /// For a window of this size in pixels.
-    pub fn for_window(window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> Result<Self, String> {
-        let instance = instance();
+    pub fn for_window(ahead: Ahead, window: impl Into<wgpu::SurfaceTarget<'static>>, width: u32, height: u32) -> Result<Self, String> {
+        let (instance, mut adapter, mut gpu) = ahead.0.join().map_err(|_| "the graphics card can't be used")??;
         let surface = instance.create_surface(window).map_err(|e| e.to_string())?;
-        let adapter = adapter(&instance, Some(&surface))?;
+        if !adapter.is_surface_supported(&surface) {
+            adapter = self::adapter(&instance, Some(&surface))?;
+            gpu = Self::new(&adapter, USUAL)?;
+        }
         let mut config = surface.get_default_config(&adapter, width.max(1), height.max(1)).ok_or("the window can't be drawn")?;
         let formats = surface.get_capabilities(&adapter).formats;
-        let plain = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm];
+        let plain = [USUAL, wgpu::TextureFormat::Rgba8Unorm];
         config.format = plain.into_iter().find(|f| formats.contains(f)).unwrap_or(config.format);
         config.present_mode = wgpu::PresentMode::AutoVsync;
         config.desired_maximum_frame_latency = 1;
-        let mut gpu = Self::new(&adapter, config.format)?;
+        if config.format != USUAL {
+            gpu = Self::new(&adapter, config.format)?;
+        }
         surface.configure(&gpu.device, &config);
         gpu.surface = Some((surface, config));
         Ok(gpu)

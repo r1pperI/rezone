@@ -27,7 +27,7 @@ $inno = "$root\tools\inno\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC
 if (-not $inno) { throw 'Inno Setup was not found.' }
 $pictures = "$root\tools\target\setup-pictures"
 & "$PSScriptRoot\setup-pictures.ps1" -Out $pictures
-& $inno /Qp "/DPictures=$pictures" "/DName=$name" "/DVersion=$version" "/DCompany=$company" "/DProgram=$portable" "/DRoot=$root" "/DOutput=$file-$version-windows-x86_64-setup" "$root\packaging\setup.iss"
+& $inno /Qp "/DPictures=$pictures" "/DName=$name" "/DPlain=$file" "/DDesk=$(Get-Constant 'DATA_DIR')-desk" "/DVersion=$version" "/DCompany=$company" "/DProgram=$portable" "/DRoot=$root" "/DOutput=$file-$version-windows-x86_64-setup" "$root\packaging\setup.iss"
 if ($LASTEXITCODE -ne 0) { throw 'The Setup could not be made.' }
 Get-ChildItem $dist -Filter "$file-$version-*.exe" | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content "$dist\SHA256SUMS.txt" -Encoding ascii
 Get-ChildItem $dist -File | Select-Object Name, Length

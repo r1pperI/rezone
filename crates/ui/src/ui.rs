@@ -265,6 +265,8 @@ pub struct Ui {
     hover_since: Option<(Id, Instant)>,
     tip: Option<(Rect, String)>,
     frame: u64,
+    /// Something was pressed or typed in this frame.
+    acted: bool,
 }
 
 impl Default for Ui {
@@ -319,6 +321,7 @@ impl Default for Ui {
             hover_since: None,
             tip: None,
             frame: 0,
+            acted: false,
         }
     }
 }
@@ -375,6 +378,8 @@ impl Ui {
         self.typed.clear();
         self.files.clear();
         (self.back, self.forward) = (false, false);
+        let acts = |e: &Event| matches!(e, Event::Press(_) | Event::Release(_) | Event::Key(_) | Event::Text(_) | Event::Files(_));
+        self.acted = self.events.iter().any(acts);
         for event in std::mem::take(&mut self.events) {
             self.apply(event);
         }
@@ -509,7 +514,8 @@ impl Ui {
         self.keyboard = true;
     }
 
-    /// `true` when the frame has to be built again because the glyphs had no room.
+    /// `true` when the frame has to be built again: the glyphs had no room, or something was pressed.
+    /// What a press changes may belong to a part that was drawn before the button was.
     pub fn end(&mut self) -> bool {
         self.level(250, |ui| ui.draw_wheel());
         if let Some((area, text)) = self.tip.take() {
@@ -531,7 +537,7 @@ impl Ui {
         if self.focus.is_some_and(|f| !self.hits.iter().any(|h| h.id == f)) {
             self.focus = None;
         }
-        again
+        again || self.acted
     }
 
     pub fn repaint(&mut self) {
@@ -541,6 +547,33 @@ impl Ui {
     pub fn repaint_in(&mut self, time: Duration) {
         let at = self.now + time;
         self.wake = Some(self.wake.map_or(at, |w| w.min(at)));
+    }
+
+    // For tests that press every button.
+
+    /// The middle of everything that can be pressed and is on top there.
+    #[cfg(feature = "robot")]
+    pub fn buttons(&self) -> Vec<(f32, f32)> {
+        let middle = |h: &Hit| (h.area.x + h.area.w / 2., h.area.y + h.area.h / 2.);
+        self.hits.iter().filter(|h| h.keys && self.top(&self.hits, middle(h)) == Some(h.id)).map(middle).collect()
+    }
+
+    /// Whether the last frame asked for another one right away.
+    #[cfg(feature = "robot")]
+    pub fn goes_on(&self) -> bool {
+        self.wake.is_some_and(|at| at <= self.now + Duration::from_millis(20))
+    }
+
+    /// The same number for frames that look the same.
+    #[cfg(feature = "robot")]
+    pub fn look(&self) -> u64 {
+        use std::hash::Hasher;
+        let mut sum = std::hash::DefaultHasher::new();
+        for (level, list) in &self.paint.lists {
+            sum.write_u8(*level);
+            sum.write(bytemuck::cast_slice(&list.boxes));
+        }
+        sum.finish()
     }
 
     // Layers.
@@ -668,6 +701,17 @@ impl Ui {
         value
     }
 
+    /// `true` when the pointer has stayed on it for a moment, or the button is down: it will
+    /// probably be opened.
+    pub fn is_wanted(&mut self, id: Id, r: &Response) -> bool {
+        const MOMENT: Duration = Duration::from_millis(120);
+        let since = self.hover_since.filter(|h| r.hovered && h.0 == id).map(|h| self.now.saturating_duration_since(h.1));
+        if let Some(since) = since.filter(|s| *s < MOMENT) {
+            self.repaint_in(MOMENT - since);
+        }
+        r.held || since.is_some_and(|s| s >= MOMENT)
+    }
+
     /// 0 to 1 while the pointer is over it.
     pub fn glow(&mut self, id: Id, on: bool) -> f32 {
         self.glide(id.with("glow"), if on { 1. } else { 0. }, 24.)
@@ -774,6 +818,10 @@ impl Ui {
             let at = ((y - start - track.y) / room).clamp(0., 1.) * most;
             if let Some(s) = self.scrolls.get_mut(&id) {
                 (s.at, s.to) = (at, at);
+            }
+            // The content above was drawn at the old place.
+            if (scroll.at - at).abs() > 0.1 {
+                self.repaint();
             }
         }
         let over = self.pointer.is_some_and(|p| area.contains(p));

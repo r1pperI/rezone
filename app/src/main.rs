@@ -1,5 +1,6 @@
 #![cfg_attr(not(any(debug_assertions, feature = "pictures")), windows_subsystem = "windows")]
 
+mod crash;
 #[cfg(windows)]
 mod desk;
 mod menus;
@@ -30,11 +31,15 @@ fn main() {
         return pictures::draw_all();
     }
     #[cfg(feature = "pictures")]
+    if std::env::args().any(|a| a == "--start") {
+        return pictures::steps_of_the_start();
+    }
+    #[cfg(feature = "pictures")]
     if std::env::args().any(|a| a == "--measure") {
         return pictures::measure();
     }
     let settings = Settings::load();
-    texts::set_language(settings.language.unwrap_or_else(|| texts::Language::of_locale(&system::locale())));
+    texts::set_language(settings.language.unwrap_or_else(|| texts::Language::of_locale(&system::setup_language().unwrap_or_else(system::locale))));
     let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).max_blocking_threads(6).enable_all().build() {
         Ok(runtime) => runtime,
         Err(_) => return,
@@ -58,16 +63,18 @@ fn main() {
         }
         system::name_program();
         let desk = Some(desk::Desk::start(sender, move || wake(&second)));
-        let _ = motter_ui::window::run(options, move |own| {
-            let _ = waker.set(own.clone());
-            Box::new(Shell { m: Model::start(settings, handle, own), emblem: None, wanted: Some(wanted), desk })
+        crash::guard(|| {
+            motter_ui::window::run(options, move |own| {
+                let _ = waker.set(own.clone());
+                Box::new(Shell { m: Model::start(settings, handle, own), emblem: None, wanted: Some(wanted), desk })
+            })
         });
         drop(single);
     }
     #[cfg(not(windows))]
     {
         drop(sender);
-        let _ = motter_ui::window::run(options, move |own| Box::new(Shell { m: Model::start(settings, handle, own), emblem: None, wanted: Some(wanted) }));
+        crash::guard(|| motter_ui::window::run(options, move |own| Box::new(Shell { m: Model::start(settings, handle, own), emblem: None, wanted: Some(wanted) })));
     }
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
 }

@@ -8,10 +8,10 @@ name="$(constant NAME)"
 file="$(constant FILE_NAME)"
 folder="$(constant DATA_DIR)"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-app="dist/macos/$name.app"
+app="dist/macos/$file.app"
 rm -rf dist/macos
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$program" "$app/Contents/MacOS/$name"
+cp "$program" "$app/Contents/MacOS/$file"
 cp emblem/motter.icns "$app/Contents/Resources/icon.icns"
 cp THIRD_PARTY_LICENSES.txt "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -20,7 +20,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>$name</string>
   <key>CFBundleDisplayName</key><string>$name</string>
-  <key>CFBundleExecutable</key><string>$name</string>
+  <key>CFBundleExecutable</key><string>$file</string>
   <key>CFBundleIdentifier</key><string>io.github.$folder</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -34,4 +34,4 @@ PLIST
 # Signed for this computer only: there is no paid Apple account.
 codesign --force --deep --sign - "$app"
 ln -s /Applications dist/macos/Applications
-hdiutil create -volname "$name" -srcfolder dist/macos -ov -format UDZO "dist/$file-$version-macos-arm64.dmg"
+hdiutil create -volname "$file" -srcfolder dist/macos -ov -format UDZO "dist/$file-$version-macos-arm64.dmg"

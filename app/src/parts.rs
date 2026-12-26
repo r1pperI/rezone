@@ -23,13 +23,19 @@ pub fn art_url(art: &ImageSet, side: f32) -> Option<&str> {
     art.for_side((side * 1.5) as u32)
 }
 
+/// The name of a cover. Spotify calls Liked Songs so in every language.
+pub fn name_of(c: &Card) -> &str {
+    if c.kind == Kind::LikedSongs { t(T::LikedSongs) } else { &c.title }
+}
+
 /// A button that is only an icon. It gets lighter below the pointer.
 pub fn icon_button(ui: &mut Ui, id: Id, area: Rect, icon: Icon, size: f32, on: bool, tip: &str) -> Response {
     let r = ui.button(id, area);
     let glow = ui.glow(id, r.hovered);
     let base = if on { ui.theme.accent } else { ui.theme.second };
     let color = base.mix(if on { Color::hex(0xff8a52) } else { ui.theme.text }, glow);
-    ui.paint.icon(area, icon, size, color);
+    // It gives way a little while it is pressed.
+    ui.paint.icon(area, icon, if r.held && r.hovered { size * 0.88 } else { size }, color);
     if !tip.is_empty() {
         ui.tip(id, &r, area, tip);
     }
@@ -140,13 +146,16 @@ pub fn card(ui: &mut Ui, m: &mut Model, id: Id, x: f32, y: f32, side: f32, c: &C
     let r = ui.button(id, whole);
     let glow = ui.glow(id, r.hovered);
     if glow > 0. {
-        ui.paint.fill(whole, 12., Color::WHITE.alpha(0.05 * glow));
+        ui.paint.fill(whole, 12., Color::WHITE.alpha(if r.held { 0.1 } else { 0.05 * glow }));
+    }
+    if ui.is_wanted(id, &r) {
+        m.prepare(&c.uri);
     }
     let cover = rect(x, y, side, side);
     let radius = if c.kind.is_round() { side / 2. } else { 9. };
     ui.cover(cover, radius, art_url(&c.art, side), icon_of(c.kind));
     let align = if c.kind.is_round() { Align::Center } else { Align::Left };
-    ui.paint.text_aligned(rect(x + 1., y + side + 9., side - 2., 20.), &c.title, Font::medium(14.), theme.text, align);
+    ui.paint.text_aligned(rect(x + 1., y + side + 9., side - 2., 20.), name_of(c), Font::medium(14.), theme.text, align);
     let under = if c.subtitle.is_empty() { texts::kind(c.kind) } else { &c.subtitle };
     ui.paint.text_aligned(rect(x + 1., y + side + 28., side - 2., 18.), under, Font::regular(12.5), theme.second, align);
     let playable = !matches!(c.kind, Kind::User | Kind::Genre | Kind::Folder | Kind::Author | Kind::Other);
@@ -471,7 +480,7 @@ pub fn artists(ui: &mut Ui, m: &mut Model, id: Id, mut area: Rect, track: &Track
     }
     for (i, a) in track.artists.iter().enumerate() {
         if i > 0 {
-            let w = ui.paint.text(area, ", ", font, color) + 3.;
+            let w = ui.paint.text(area, ", ", font, color);
             area.cut_left(w);
         }
         if area.w < 12. {

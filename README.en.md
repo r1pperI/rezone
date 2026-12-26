@@ -2,13 +2,13 @@
 
 <img src="emblem/motter.png" width="128" alt="">
 
-<h1>Motter Player</h1>
+<h1>RE:ZONE</h1>
 
 <p>A light desktop player for Spotify. Black, orange, nothing extra.</p>
 
-<p><a href="https://github.com/r1pperI/motter-player/releases/latest"><b>Download for Windows and Mac</b></a></p>
+<p><a href="https://github.com/r1pperI/rezone/releases/latest"><b>Download for Windows and Mac</b></a></p>
 
-<p><a href="https://github.com/r1pperI/motter-player/actions/workflows/build.yml"><img src="https://github.com/r1pperI/motter-player/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a></p>
+<p><a href="https://github.com/r1pperI/rezone/actions/workflows/build.yml"><img src="https://github.com/r1pperI/rezone/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a></p>
 
 <p><a href="README.md">Українська</a> · <a href="README.ru.md">Русский</a></p>
 
@@ -40,7 +40,7 @@ The songs and names in the pictures are made up.
 
 - Windows 10 or 11 (64 bit), or a Mac with an Apple processor.
 - Spotify Premium.
-- Spotify Soloist, a small program by Spotify that plays the music. Motter Player gets it from Spotify and checks its signature. You create the key on Spotify's page.
+- Spotify Soloist, a small program by Spotify that plays the music. RE:ZONE gets it from Spotify and checks its signature. You create the key on Spotify's page.
 
 Without Premium you can only play your own files.
 
@@ -48,7 +48,7 @@ Without Premium you can only play your own files.
 
 1. Open the program and choose a language.
 2. Sign in: the program shows a code and you confirm it on Spotify's page. You never type your password into the program.
-3. Follow the three steps on the home page: install Soloist, paste the key, choose Motter Player in the Spotify app on your phone.
+3. Follow the three steps on the home page: install Soloist, paste the key, choose RE:ZONE in the Spotify app on your phone.
 
 The program has no paid signature, so the system warns before the first start:
 

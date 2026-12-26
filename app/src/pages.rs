@@ -53,6 +53,17 @@ fn waiting(ui: &mut Ui, m: &mut Model, area: Rect) {
             songs_placeholder(ui, rect(a.x, a.y + 330., a.w, a.h), 5);
             a.h
         }),
+        // The name and the cover are known already when it was opened from a list.
+        route if known(m, route).is_some() => {
+            let c = known(m, route).unwrap_or_default();
+            page(ui, m, area, |ui, m, a| {
+                let h = Head { art: &c.art, icon: icon_of(c.kind), title: name_of(&c), facts: c.subtitle.clone(), by: Vec::new() };
+                let list = SongList { label: String::new(), uri: "waiting".into(), playlist: None, album: false, added: false };
+                head(ui, m, a, &h, &list, &[], None);
+                songs_placeholder(ui, rect(a.x, a.y + 200., a.w, a.h), 9);
+                a.h
+            })
+        }
         _ => page(ui, m, area, |ui, _, a| {
             placeholder(ui, rect(a.x, a.y, 132., 132.), 10.);
             placeholder(ui, rect(a.x + 156., a.y + 10., 260., 24.), 6.);
@@ -61,6 +72,16 @@ fn waiting(ui: &mut Ui, m: &mut Model, area: Rect) {
             a.h
         }),
     }
+}
+
+/// What is known about a page of songs before it is there.
+fn known(m: &Model, route: &Route) -> Option<Card> {
+    if *route == Route::Liked {
+        return Some(Card { kind: Kind::LikedSongs, art: liked_songs_cover(), ..Default::default() });
+    }
+    let uri = route.uri().filter(|_| matches!(route, Route::Playlist(_) | Route::Album(_)))?;
+    let listed = m.library.ready().and_then(|l| l.iter().map(|i| &i.card).find(|c| c.uri == uri));
+    m.opening.as_ref().filter(|c| c.uri == uri).or(listed).cloned()
 }
 
 // Home.
@@ -218,9 +239,12 @@ fn recent_row(ui: &mut Ui, m: &mut Model, id: Id, row: Rect, r: &Recent, date: b
     let glow = ui.glow(id, b.hovered);
     ui.paint.outline(row, 11., Color::WHITE.alpha(0.02 + 0.05 * glow), 1., theme.line);
     let cover = rect(row.x + 8., row.y + 7., 46., 46.);
+    if ui.is_wanted(id, &b) && r.card.track.is_none() {
+        m.prepare(&r.card.uri);
+    }
     ui.cover(cover, if r.card.kind.is_round() { 23. } else { 7. }, art_url(&r.card.art, 46.), icon_of(r.card.kind));
     let half = if row.w > 560. { row.w * 0.45 } else if date { row.w * 0.7 } else { row.w - 44. };
-    ui.paint.text(rect(row.x + 68., row.y + 12., half - 68., 20.), &r.card.title, Font::medium(14.5), theme.text);
+    ui.paint.text(rect(row.x + 68., row.y + 12., half - 68., 20.), name_of(&r.card), Font::medium(14.5), theme.text);
     ui.paint.text(rect(row.x + 68., row.y + 32., half - 68., 18.), &r.card.subtitle, Font::regular(12.5), theme.second);
     if row.w > 560. {
         ui.paint.text(rect(row.x + row.w * 0.47, row.y, 160., row.h), texts::kind(r.card.kind), Font::regular(13.), theme.second);
@@ -301,7 +325,7 @@ fn head(ui: &mut Ui, m: &mut Model, a: Rect, h: &Head, list: &SongList, tracks: 
     let mut line = rect(x, a.y + 42., w, 20.);
     for (i, artist) in h.by.iter().take(4).enumerate() {
         if i > 0 {
-            let used = ui.paint.text(line, ", ", Font::regular(13.5), theme.second) + 3.;
+            let used = ui.paint.text(line, ", ", Font::regular(13.5), theme.second);
             line.cut_left(used);
         }
         let used = ui.paint.measure(&artist.name, Font::medium(13.5));
@@ -693,8 +717,8 @@ fn genres(ui: &mut Ui, m: &mut Model, a: Rect, title: &str, cards: &[Card]) -> f
 }
 
 /// The items in the order the user chose, pinned ones first.
-pub fn ordered(items: &[LibraryItem], order: Order) -> Vec<LibraryItem> {
-    let mut out = items.to_vec();
+pub fn ordered(items: &[LibraryItem], order: Order) -> Vec<&LibraryItem> {
+    let mut out: Vec<&LibraryItem> = items.iter().collect();
     match order {
         Order::Own => {}
         Order::Recent => out.sort_by(|a, b| latest(b).cmp(latest(a))),
@@ -781,11 +805,11 @@ fn library(ui: &mut Ui, m: &mut Model, area: Rect) {
 fn library_items(ui: &mut Ui, m: &mut Model, a: Rect, items: &[LibraryItem]) -> f32 {
     let wanted = Wanted::new(&m.library_text);
     let filter = m.library_filter;
-    let fits = |i: &LibraryItem| {
+    let fits = |i: &&LibraryItem| {
         let kind = filter.is_none_or(|k| i.card.kind == k || k == Kind::Playlist && matches!(i.card.kind, Kind::LikedSongs | Kind::Folder) || k == Kind::Show && matches!(i.card.kind, Kind::YourEpisodes | Kind::Audiobook));
         kind && (wanted.is_in(&i.card.title) || wanted.is_in(&i.card.subtitle))
     };
-    let chosen: Vec<LibraryItem> = ordered(items, m.settings.order).into_iter().filter(fits).collect();
+    let chosen: Vec<&LibraryItem> = ordered(items, m.settings.order).into_iter().filter(fits).collect();
     if chosen.is_empty() {
         let (title, why) = if items.is_empty() { (T::EmptyLibrary, T::EmptyLibraryWhy) } else { (T::NothingFound, T::Nothing) };
         notice(ui, rect(a.x, a.y, a.w, 380.), Icon::Library, t(title), if items.is_empty() { t(why) } else { "" }, None);
@@ -799,7 +823,7 @@ fn library_items(ui: &mut Ui, m: &mut Model, a: Rect, items: &[LibraryItem]) -> 
         }
         return chosen.len() as f32 * 62.;
     }
-    let cards: Vec<Card> = chosen.into_iter().map(|i| i.card).collect();
+    let cards: Vec<Card> = chosen.into_iter().map(|i| i.card.clone()).collect();
     grid(ui, m, Id::new("library grid"), a, m.settings.cover_size, &cards)
 }
 
@@ -1032,7 +1056,7 @@ fn profile(ui: &mut Ui, m: &mut Model, area: Rect) {
             _ => "",
         };
         ui.paint.text(rect(a.x + 156., a.y + 78., a.w - 156., 20.), plan, Font::regular(14.), ui.theme.second);
-        let own: Vec<Card> = ordered(&items, Order::Recent).into_iter().filter(|i| i.card.kind == Kind::Playlist).map(|i| i.card).collect();
+        let own: Vec<Card> = ordered(&items, Order::Recent).into_iter().filter(|i| i.card.kind == Kind::Playlist).map(|i| i.card.clone()).collect();
         if own.is_empty() {
             return 160.;
         }

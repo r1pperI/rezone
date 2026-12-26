@@ -153,7 +153,7 @@ impl Session {
         Self::at(http, ACCOUNTS.into(), user_data::data_dir().join("session.json"))
     }
 
-    pub(crate) fn at(http: reqwest::Client, accounts: String, path: PathBuf) -> Self {
+    pub fn at(http: reqwest::Client, accounts: String, path: PathBuf) -> Self {
         let stored = std::fs::read(&path).ok().and_then(|sealed| secret::unprotect(&sealed, PURPOSE).ok());
         let tokens = stored.and_then(|plain| serde_json::from_slice::<Tokens>(&plain).ok()).filter(|t| !t.refresh_token.is_empty());
         Self { http, accounts, path, tokens: Arc::new(RwLock::new(tokens)), refreshing: Arc::default() }

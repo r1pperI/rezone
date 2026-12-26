@@ -8,7 +8,8 @@ use motter_player_engine::queue::RepeatMode;
 use motter_ui::window::Place;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,7 +220,21 @@ impl Remembered {
         read_json(&data_dir().join("last.json"))
     }
 
-    pub fn save(s: &PlayerState) {
+    /// Numbers what is to be stored, see [`Self::save`].
+    pub fn turn() -> u64 {
+        static TURN: AtomicU64 = AtomicU64::new(1);
+        TURN.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// A long queue takes a while to write, so this may happen beside the window. Never puts
+    /// something older in the place of what a later `turn` stored.
+    pub fn save(s: &PlayerState, turn: u64) {
+        static LAST: Mutex<u64> = Mutex::new(0);
+        let mut last_turn = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if *last_turn > turn {
+            return;
+        }
+        *last_turn = turn;
         let Some(now) = s.now_playing.clone() else { return };
         let rest = s.upcoming.iter().map(|u| u.track.clone());
         let last = Self {

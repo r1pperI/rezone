@@ -141,6 +141,6 @@ jobs:
           name: macos
           path: files
       - run: cd files && sha256sum *.exe *.dmg > SHA256SUMS.txt
-      - run: gh release create "$GITHUB_REF_NAME" files/* --title "Motter Player ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
+      - run: gh release create "$GITHUB_REF_NAME" files/* --title "RE:ZONE ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}

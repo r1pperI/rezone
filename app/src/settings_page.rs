@@ -109,9 +109,6 @@ fn status_text(m: &Model) -> String {
     if !s.version.is_empty() {
         out += &format!("  ·  {}", s.version);
     }
-    if let Some(days) = s.days_left {
-        out += &format!("  ·  {}", texts::days_left(u64::from(days)));
-    }
     out
 }
 
@@ -148,6 +145,9 @@ pub fn draw(ui: &mut Ui, m: &mut Model, area: Rect) {
         let status = status_text(m);
         if r.button(ui, t(T::Status), &status, T::Restart) {
             m.set_soloist(true);
+        }
+        if let Some(days) = m.state.soloist.days_left {
+            r.row(ui, &texts::soloist_days(days), t(T::SoloistDaysWhy), 0.);
         }
         let program = soloist_key::find_program(m.settings.soloist.as_deref().unwrap_or_default());
         match &m.install {
@@ -189,6 +189,10 @@ pub fn draw(ui: &mut Ui, m: &mut Model, area: Rect) {
         if let Some(v) = r.slider(ui, T::Volume, &format!("{} %", (v * 100.).round()), v) {
             m.set_volume(v);
         }
+        // Only what Soloist said about the song that plays here.
+        let now = Some(texts::quality(&m.state.format_label)).filter(|q| *q != m.state.format_label || q.contains("quality") || q.contains("Lossless"));
+        let why = t(T::SoundQualityWhy);
+        r.row(ui, t(T::SoundQuality), &now.map_or(why.to_owned(), |q| format!("{q}  ·  {why}")), 0.);
         let output = m.settings.output.as_ref().map_or(t(T::SystemOutput).to_owned(), |id| m.outputs.iter().find(|o| o.0 == *id).map_or(t(T::ChosenOutput).to_owned(), |o| o.1.clone()));
         if r.button(ui, t(T::Output), &output, T::Change) {
             m.find_outputs();

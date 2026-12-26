@@ -415,6 +415,15 @@ fn page<T>(value: &Value, items: &Value, offset: usize, read: impl Fn(&Value) ->
     Page { items: raw.iter().filter_map(read).collect(), total, next: next_offset(value, offset, raw.len(), total) }
 }
 
+/// Songs go on until all are there: their lists tell how they were cut, but not always where they
+/// go on.
+fn song_page(value: &Value, offset: usize, read: impl Fn(&Value) -> Option<Track>) -> Page<Track> {
+    let mut page = page(value, &value["items"], offset, read);
+    let got = list(&value["items"]).len();
+    page.next = page.next.or((got > 0 && offset + got < page.total).then_some(offset + got));
+    page
+}
+
 pub fn home(data: &Value) -> Home {
     let home = &data["home"];
     let chips = list(&home["homeChips"]).iter().filter_map(|c| {
@@ -524,7 +533,7 @@ pub fn album(data: &Value, offset: usize) -> Option<Album> {
     }
     let (uri, art, artists) = (first_text([&v["uri"], &v["_uri"]]), images(&v["coverArt"]), artist_refs(&v["artists"]));
     let raw = first([&v["tracksV2"], &v["tracks"]]);
-    let mut tracks = page(raw, &raw["items"], offset, |item| track(&item["track"]));
+    let mut tracks = song_page(raw, offset, |item| track(&item["track"]));
     for t in &mut tracks.items {
         t.art = art.clone();
         t.album = Some(AlbumRef { uri: uri.clone(), name: name.clone() });
@@ -568,14 +577,14 @@ pub fn playlist(data: &Value, offset: usize, username: &str) -> Option<Playlist>
         owner_username,
         art: playlist_images(v),
         color: hex(attribute(v, "primary_color")).or_else(|| color(&v["images"])),
-        tracks: page(&v["content"], &v["content"]["items"], offset, playlist_entry),
+        tracks: song_page(&v["content"], offset, playlist_entry),
     })
 }
 
 pub fn liked_songs(data: &Value, offset: usize) -> Option<Page<Track>> {
     let v = &data["me"]["library"]["tracks"];
     v["items"].as_array()?;
-    Some(page(v, &v["items"], offset, |item| {
+    Some(song_page(v, offset, |item| {
         let mut t = track(&item["track"])?;
         t.added_at = string(&item["addedAt"]["isoString"]);
         Some(t)
@@ -917,6 +926,18 @@ mod tests {
         assert_eq!(a.releases.iter().map(|r| r.card.title.as_str()).collect::<Vec<_>>(), ["x", "y", "z"]);
         assert_eq!((a.verified, a.biography.as_str(), a.links.len(), a.cities[0].listeners, a.popular.len()), (true, "One\ntwo", 1, 9, 1));
         assert_eq!(a.releases[2].kind, AlbumType::Single);
+    }
+
+    #[test]
+    fn a_long_list_of_songs_goes_on_to_its_end() {
+        let part = |paging: Value, total: usize| {
+            let items: Vec<Value> = ["a", "b"].map(|id| json!({ "track": song(id, id) })).into();
+            liked_songs(&json!({ "me": { "library": { "tracks": { "totalCount": total, "pagingInfo": paging, "items": items } } } }), 100).unwrap().next
+        };
+        assert_eq!(part(json!({ "limit": 2, "offset": 100 }), 1916), Some(102));
+        assert_eq!(part(json!({ "nextOffset": null }), 1916), Some(102));
+        assert_eq!(part(json!({ "nextOffset": 150 }), 1916), Some(150));
+        assert_eq!(part(Value::Null, 102), None);
     }
 
     #[test]
