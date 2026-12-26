@@ -16,7 +16,7 @@ On Windows this is in `%LOCALAPPDATA%\motter-player`, on a Mac in `~/Library/App
 | Spotify | when you sign in, browse, search, play music and change playlists | what is needed for it, under your own Spotify account. [Spotify's privacy policy](https://www.spotify.com/privacy) applies |
 | Spotify's download server | when you ask the program to install Soloist, or when the installed Soloist is about to expire | a request for the file |
 | [lrclib.net](https://lrclib.net) | when lyrics, the large player or the mini player is open | title, artist, album and length of the song, also of your own files. No account, no name |
-| GitHub | shortly after the start, and when you press the update button | a request for the newest version. [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies |
+| GitHub | shortly after the start, every 6 hours while the program is open, and when you press the update button | a request for the newest version. [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies |
 
 As with every connection on the internet, each of them sees your internet address.
 

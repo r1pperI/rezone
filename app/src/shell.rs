@@ -110,7 +110,7 @@ impl Shell {
             cover: text(|t| t.art.for_side(300).unwrap_or_default()),
             playing: s.is_playing(),
             position_ms: s.position_ms,
-            duration_ms: s.duration_ms,
+            duration_ms: s.length(),
             tray: self.m.settings.close_to_tray,
             names: [t(T::Open), t(if s.is_playing() { T::Pause } else { T::Play }), t(T::Next), t(T::Previous), t(T::Quit)].map(str::to_owned),
         });
@@ -438,12 +438,45 @@ fn top_bar(ui: &mut Ui, m: &mut Model, bar: Rect) {
             m.play_dj();
         }
     }
+    if m.newer.is_some() {
+        small.x = update_button(ui, m, small.x - 8., bar.w > 620.) + 8.;
+    }
     // The search field.
     let x = bar.x + 95.;
     let field = rect(x, 10., (small.x - 20. - x).min(600.), 42.);
     if m.signed_in && field.w > 60. {
         search_field(ui, m, field);
     }
+}
+
+/// Offers the newer version, in orange so that it is seen. Ends at `right`, returns where it begins.
+fn update_button(ui: &mut Ui, m: &mut Model, right: f32, words: bool) -> f32 {
+    let theme = ui.theme;
+    let font = Font::bold(13.5);
+    let part = if let Install::Running(part) = m.updating { Some(part) } else { None };
+    let text = part.map_or(t(T::Update).to_owned(), |p| format!("{} %", (p * 100.) as u32));
+    let w = if words { ui.paint.measure(t(T::Update), font).max(40.) + 46. } else { 36. };
+    let area = rect(right - w, 14., w, 34.);
+    let id = Id::new("update");
+    let r = ui.button(id, area);
+    let glow = ui.glow(id, r.hovered && part.is_none());
+    ui.paint.fill(area, 17., theme.accent.mix(Color::WHITE, glow * 0.14));
+    let mut inner = area;
+    let place = if words { inner.cut_left(13.); inner.cut_left(16.) } else { area };
+    match part {
+        Some(_) => spinner(ui, place.middle(15., 15.), theme.on_accent),
+        None => ui.paint.icon(place, Icon::Download, 16., theme.on_accent),
+    }
+    if words {
+        inner.cut_left(7.);
+        ui.paint.text(inner, &text, font, theme.on_accent);
+    }
+    let tip = m.newer.as_ref().map_or(String::new(), |n| texts::fill(T::NewVersion, &n.version));
+    ui.tip(id, &r, area, &tip);
+    if r.clicked && part.is_none() {
+        m.update_or_open();
+    }
+    area.x
 }
 
 pub fn search_id() -> Id {
@@ -688,31 +721,31 @@ fn controls(ui: &mut Ui, m: &mut Model, center: (f32, f32), scale: f32) {
 fn position_line(ui: &mut Ui, m: &mut Model, area: Rect) {
     let s = m.state.clone();
     let id = Id::new("position");
-    let now = s.position_now();
-    let part = if s.duration_ms > 0 { now as f32 / s.duration_ms as f32 } else { 0. };
+    let (now, length) = (s.position_now(), s.length());
+    let part = if length > 0 { now as f32 / length as f32 } else { 0. };
     let shown = SEEK.with(|v| v.get()).filter(|_| ui.is_held(id)).unwrap_or(part);
     let line = rect(area.x + 46., area.y, area.w - 92., area.h);
     let new = ui.slider(id, line, shown);
     if let Some(v) = new {
         SEEK.with(|s| s.set(Some(v)));
         if !ui.is_held(id) {
-            m.send(PlayerCommand::SeekMs((v * s.duration_ms as f32) as u64));
+            m.send(PlayerCommand::SeekMs((v * length as f32) as u64));
             SEEK.with(|s| s.set(None));
         }
     }
-    let at = if let Some(v) = new.filter(|_| ui.is_held(id)) { (v * s.duration_ms as f32) as u64 } else { now };
+    let at = if let Some(v) = new.filter(|_| ui.is_held(id)) { (v * length as f32) as u64 } else { now };
     let color = ui.theme.second;
     ui.paint.text_aligned(rect(area.x, area.y, 36., area.h), &texts::clock(at), Font::regular(12.), color, Align::Right);
-    ui.paint.text(rect(area.right() - 36., area.y, 40., area.h), &texts::clock(s.duration_ms), Font::regular(12.), color);
-    if let Some((from, to)) = s.ab_repeat.bounds().filter(|_| s.duration_ms > 0) {
-        let x = |ms: u64| line.x + line.w * ms as f32 / s.duration_ms as f32;
+    ui.paint.text(rect(area.right() - 36., area.y, 40., area.h), &texts::clock(length), Font::regular(12.), color);
+    if let Some((from, to)) = s.ab_repeat.bounds().filter(|_| length > 0) {
+        let x = |ms: u64| line.x + line.w * ms as f32 / length as f32;
         let accent = ui.theme.text;
         ui.paint.fill(rect(x(from) - 1., line.center().1 - 6., 2., 12.), 0., accent);
         ui.paint.fill(rect(x(to) - 1., line.center().1 - 6., 2., 12.), 0., accent);
     }
     if s.is_playing() && !s.audio_loading {
         // When the line grows by a pixel, but at least when the time changes.
-        let step = (s.duration_ms as f32 / line.w.max(1.)).clamp(33., 1000.);
+        let step = (length as f32 / line.w.max(1.)).clamp(33., 1000.);
         let second = 1000 - now % 1000;
         ui.repaint_in(Duration::from_millis((step as u64).min(second + 5)));
     }
@@ -721,6 +754,10 @@ fn position_line(ui: &mut Ui, m: &mut Model, area: Rect) {
 thread_local!(static SEEK: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) });
 
 fn volume(ui: &mut Ui, m: &mut Model, x: f32, y: f32, w: f32) {
+    let turned = ui.wheel_over(Id::new("volume wheel"), rect(x, y - 20., w + 48., 40.));
+    if turned != 0. {
+        m.set_volume((m.state.volume + turned * 0.05).clamp(0., 1.));
+    }
     let v = m.state.volume;
     let icon = if v <= 0. { Icon::VolumeOff } else if v < 0.5 { Icon::VolumeLow } else { Icon::Volume };
     if icon_button(ui, Id::new("mute"), rect(x, y - 17., 34., 34.), icon, 19., false, t(if v <= 0. { T::Unmute } else { T::Mute })).clicked {

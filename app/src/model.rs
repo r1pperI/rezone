@@ -26,6 +26,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// How often a program that stays open looks for a newer version of itself.
+const UPDATE_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// So many days before Soloist stops working the user is told to update it.
 const DAYS_TO_TELL: u32 = 10;
 
@@ -59,8 +61,12 @@ pub enum Route {
     /// A folder of the library.
     Folder(String),
     Liked,
+    /// What the user likes of one artist. See [`LIKED_BY`].
+    LikedBy(String),
     Local,
     Playlist(String),
+    /// Songs that go with one song. See [`STATION`].
+    Radio(String),
     Album(String),
     Artist(String),
     Show(String),
@@ -73,6 +79,31 @@ pub enum Route {
     Profile,
 }
 
+/// The radio of `spotify:track:x` has the address `spotify:station:track:x`.
+pub const STATION: &str = "spotify:station:";
+
+/// What the user likes of `spotify:artist:x` has the address `spotify:collection:artist:x`.
+const LIKED_BY: &str = "spotify:collection:artist:";
+
+fn artist_of(uri: &str) -> Option<String> {
+    uri.strip_prefix(LIKED_BY).map(|id| format!("spotify:artist:{id}"))
+}
+
+/// Songs and releases of an artist that the user likes.
+#[derive(Default)]
+pub struct LikedBy {
+    pub songs: Vec<Track>,
+    pub releases: Vec<Card>,
+}
+
+/// How many of its songs are shown first.
+const RADIO_FIRST: usize = 8;
+
+/// The song a radio began with.
+fn seed_of(uri: &str) -> Option<String> {
+    uri.strip_prefix(STATION).filter(|s| s.starts_with("track:")).map(|s| format!("spotify:{s}"))
+}
+
 impl Route {
     pub fn of_uri(uri: &str) -> Option<Route> {
         if uri == LIKED_SONGS || uri == LIKED_SONGS_PLAYLIST {
@@ -81,6 +112,8 @@ impl Route {
         let own = uri.to_owned();
         Some(match uri.split(':').nth(1)? {
             "playlist" => Route::Playlist(own),
+            "collection" if artist_of(uri).is_some() => Route::LikedBy(own),
+            "station" if seed_of(uri).is_some() => Route::Radio(own),
             "album" => Route::Album(own),
             "artist" => Route::Artist(own),
             "show" => Route::Show(own),
@@ -94,7 +127,7 @@ impl Route {
     /// The address of what the page shows.
     pub fn uri(&self) -> Option<&str> {
         match self {
-            Route::Playlist(u) | Route::Album(u) | Route::Artist(u) | Route::Show(u) | Route::Episode(u) | Route::Folder(u) | Route::User(u) => Some(u),
+            Route::Playlist(u) | Route::LikedBy(u) | Route::Radio(u) | Route::Album(u) | Route::Artist(u) | Route::Show(u) | Route::Episode(u) | Route::Folder(u) | Route::User(u) => Some(u),
             Route::Liked => Some(LIKED_SONGS),
             _ => None,
         }
@@ -177,6 +210,9 @@ pub struct OpenMenu {
     /// A second list beside the first, and what was typed to search in it.
     pub sub: Option<&'static str>,
     pub search: String,
+    /// The pointer was on the second list or its row, and when it left them.
+    pub over: bool,
+    pub left: Option<Instant>,
 }
 
 pub enum Dialog {
@@ -303,6 +339,13 @@ pub struct Model {
     pub details: Load<Arc<Artist>>,
     details_of: String,
     saved: HashMap<String, bool>,
+    /// All liked songs, to find those of an artist. Only fetched when an artist is opened.
+    liked: Option<Arc<Vec<Track>>>,
+    liked_waits: bool,
+    /// When to ask for them again.
+    liked_until: Option<Instant>,
+    /// For the artist and this many of the releases.
+    liked_by: Option<(String, usize, Arc<LikedBy>)>,
     ask_saved: HashSet<String>,
     asked_saved: HashSet<String>,
     pub install: Install,
@@ -446,6 +489,10 @@ impl Model {
             details: Load::Waiting,
             details_of: String::new(),
             saved: HashMap::new(),
+            liked: None,
+            liked_waits: false,
+            liked_until: None,
+            liked_by: None,
             ask_saved: HashSet::new(),
             asked_saved: HashSet::new(),
             install: Install::Idle,
@@ -482,6 +529,7 @@ impl Model {
                 if context == dj::PLAYLIST {
                     return songs.dj(false).await.unwrap_or_default();
                 }
+                let context = seed_of(&context).or(artist_of(&context)).unwrap_or(context);
                 let mut uris = songs.api.autoplay(&context, &last).await.unwrap_or_default();
                 uris.truncate(25);
                 songs.api.tracks(&uris).await.into_iter().flatten().collect()
@@ -511,7 +559,7 @@ impl Model {
             Seen::forget();
         }
         m.scan_local();
-        m.look_for_update();
+        m.look_for_update(Duration::from_secs(8));
         let limit = m.settings.covers_mb;
         net.handle.spawn_blocking(move || {
             Pictures::default().trim(u64::from(limit) << 20);
@@ -671,6 +719,7 @@ impl Model {
         self.recents = seen.recents;
         if let Some(library) = seen.library {
             self.library = Load::Ready(library);
+            self.liked_by = None;
         }
         if let Some(home) = seen.home {
             self.pages.insert(Route::Home, Entry { content: Load::Ready(Content::Home(home)), serial: 0, asked: Instant::now(), more: false });
@@ -732,6 +781,7 @@ impl Model {
         self.library = Load::Waiting;
         self.pages.clear();
         self.saved.clear();
+        (self.liked, self.liked_until, self.liked_by) = (None, None, None);
         self.search = Search::default();
         (self.back, self.forward) = (Vec::new(), Vec::new());
         self.route = Route::Home;
@@ -754,6 +804,7 @@ impl Model {
             _ if !m.signed_in => {}
             Ok(items) => {
                 m.library = Load::Ready(Arc::new(items));
+                m.liked_by = None;
                 m.keep_seen();
                 // The button for it is always there.
                 m.prepare_page(Route::Liked);
@@ -836,6 +887,9 @@ impl Model {
         if !self.signed_in || !matches!(route, Route::Liked | Route::Playlist(_) | Route::Album(_) | Route::Artist(_)) || self.pages.contains_key(&route) {
             return;
         }
+        if matches!(route, Route::Artist(_)) {
+            self.want_liked();
+        }
         // Never many at once: the page that is open comes first.
         let waits = self.pages.iter().filter(|(r, e)| **r != self.route && matches!(e.content, Load::Waiting)).count();
         if waits < 2 {
@@ -847,10 +901,14 @@ impl Model {
     fn open_route(&mut self, route: Route) {
         self.song_text.clear();
         self.make_room(&route);
+        // Another answer would no longer be what plays.
+        let radio = matches!(route, Route::Radio(_)) && self.pages.get(&route).is_some_and(|e| e.content.ready().is_some());
         let fresh = Duration::from_secs(if route == Route::Home { 600 } else { 120 });
-        if self.pages.get(&route).is_none_or(|e| e.asked.elapsed() > fresh || matches!(e.content, Load::Failed)) {
+        if radio {
+            self.load_more(route);
+        } else if self.pages.get(&route).is_none_or(|e| e.asked.elapsed() > fresh || matches!(e.content, Load::Failed)) {
             self.reload(route);
-        } else if matches!(route, Route::Liked | Route::Playlist(_) | Route::Album(_)) {
+        } else if matches!(route, Route::Liked | Route::LikedBy(_) | Route::Playlist(_) | Route::Album(_)) {
             // Only its first songs, if it was prepared.
             self.load_more(route);
         }
@@ -887,8 +945,10 @@ impl Model {
                 Ok(match &wanted {
                     Route::Home => Content::Home(Arc::new(api.home(&chip, &time_zone()).await?)),
                     Route::Playlist(u) => Content::Playlist(Arc::new(api.playlist(u, 0, limit).await?)),
+                    Route::Radio(u) => Content::Playlist(Arc::new(radio_page(&api.track(&seed_of(u).ok_or(Error::Answer("radio"))?).await?))),
                     Route::Album(u) => Content::Album(Arc::new(api.album(u, 0).await?)),
                     Route::Artist(u) => Content::Artist(Arc::new(api.artist(u).await?)),
+                    Route::LikedBy(u) => Content::Artist(Arc::new(api.artist(&artist_of(u).ok_or(Error::Answer("artist"))?).await?)),
                     Route::Show(u) => {
                         let show = api.show(u).await?;
                         let page = api.episodes(&show, 0).await?;
@@ -924,7 +984,8 @@ impl Model {
                 if route == Route::Home && !failed {
                     m.keep_seen();
                 }
-                if route == m.route {
+                // The song of a radio plays already, and the queue still waits for the others.
+                if route == m.route || matches!(route, Route::Radio(_)) {
                     m.load_more(route);
                 }
             },
@@ -945,6 +1006,9 @@ impl Model {
         let Some(next) = next.filter(|_| !entry.more) else { return };
         entry.more = true;
         let serial = entry.serial;
+        if let Route::Radio(uri) = &route {
+            return self.load_radio(uri.clone(), serial);
+        }
         let known = entry.content.clone();
         let wanted = route.clone();
         self.run(
@@ -955,8 +1019,8 @@ impl Model {
                     (Route::Playlist(u), _) => Content::Playlist(Arc::new(api.playlist(u, next, TRACKS).await?)),
                     (Route::Album(u), _) => Content::Album(Arc::new(api.album(u, next).await?)),
                     (Route::Recents, _) => Content::Recents(Arc::new(api.recents(next).await?)),
-                    (Route::Artist(u), _) => {
-                        let page = api.discography(u, next).await?;
+                    (Route::Artist(u) | Route::LikedBy(u), _) => {
+                        let page = api.discography(&artist_of(u).unwrap_or_else(|| u.clone()), next).await?;
                         Content::Artist(Arc::new(Artist { releases: page.items, more_releases: page.next, ..Default::default() }))
                     }
                     (_, Load::Ready(Content::Show(s))) => {
@@ -1011,6 +1075,53 @@ impl Model {
                 }
             },
         );
+    }
+
+    /// What goes with the song of a radio. Spotify tells the addresses at once, but each song by
+    /// itself, so they come in parts: the first is small and soon there.
+    fn load_radio(&mut self, uri: String, serial: u64) {
+        let seed = seed_of(&uri).unwrap_or_default();
+        self.run(
+            |n| async move {
+                let mut uris = n.api.autoplay(&seed, &seed).await?;
+                uris.retain(|u| *u != seed);
+                uris.truncate(50);
+                Ok::<_, Error>(uris)
+            },
+            move |m, _, answer| m.radio_part(uri, serial, answer.unwrap_or_default(), RADIO_FIRST),
+        );
+    }
+
+    fn radio_part(&mut self, uri: String, serial: u64, mut uris: Vec<String>, count: usize) {
+        let later = uris.split_off(count.min(uris.len()));
+        if uris.is_empty() {
+            self.add_to_radio(&uri, serial, Vec::new(), false);
+            return;
+        }
+        self.run(|n| async move { n.api.tracks(&uris).await.into_iter().flatten().collect::<Vec<_>>() }, move |m, _, songs| {
+            if m.add_to_radio(&uri, serial, songs, !later.is_empty()) {
+                m.radio_part(uri, serial, later, RADIO_FIRST * 2);
+            }
+        });
+    }
+
+    /// Puts songs into the page of a radio and into the queue. Returns whether to go on.
+    fn add_to_radio(&mut self, uri: &str, serial: u64, songs: Vec<Track>, more: bool) -> bool {
+        let Some(entry) = self.pages.get_mut(&Route::Radio(uri.to_owned())).filter(|e| e.serial == serial) else { return false };
+        entry.more = more;
+        let Load::Ready(Content::Playlist(p)) = &mut entry.content else { return false };
+        let tracks = &mut Arc::make_mut(p).tracks;
+        let from = tracks.items.len();
+        tracks.items.extend(songs.iter().cloned());
+        tracks.next = more.then_some(tracks.items.len());
+        let next = tracks.next;
+        if next.is_none() && tracks.items.len() < 2 {
+            // The page then offers to try again.
+            entry.content = Load::Failed;
+            return false;
+        }
+        self.extend_queue(uri, from, songs, next);
+        more
     }
 
     // Search.
@@ -1176,7 +1287,7 @@ impl Model {
                 artists: track.artist_names.clone(),
                 cover: track.art.for_side(300).unwrap_or_default().to_owned(),
                 uri: track.uri.clone(),
-                times: s.is_playing().then_some((start, start + s.duration_ms)),
+                times: s.is_playing().then_some((start, start + s.length())),
             }
         });
         // The beginning is counted anew for every frame, so small steps are no news.
@@ -1310,28 +1421,23 @@ impl Model {
         });
     }
 
+    /// Opens the radio of a song and plays it. The song starts at once, what goes with it follows.
     pub fn play_radio(&mut self, track: &Track) {
-        let (own, uri) = (track.uri.clone(), track.uri.clone());
-        // The song itself starts at once, what goes with it follows.
-        self.play_songs(format!("{} — {}", track.title, t(T::Radio)), uri.clone(), vec![track.clone()], 0);
-        let serial = self.plays;
-        self.run(
-            |n| async move {
-                let mut uris = n.api.autoplay(&own, &own).await?;
-                uris.retain(|u| *u != own);
-                uris.truncate(30);
-                Ok::<_, Error>(n.api.tracks(&uris).await.into_iter().flatten().collect::<Vec<_>>())
-            },
-            move |m, _, answer| match answer {
-                Ok(tracks) if m.plays == serial => {
-                    if let Some(player) = &m.player {
-                        player.send(PlayerCommand::Extend { uri, tracks });
-                    }
-                }
-                Ok(_) => {}
-                Err(_) => m.say(t(T::DidNotWork)),
-            },
-        );
+        let page = radio_page(track);
+        let (uri, route) = (page.uri.clone(), Route::Radio(page.uri.clone()));
+        let songs = match self.songs_of(&uri) {
+            Some(known) => known.items.clone(),
+            None => {
+                self.make_room(&route);
+                self.serial += 1;
+                self.pages.insert(route.clone(), Entry { content: Load::Ready(Content::Playlist(Arc::new(page))), serial: self.serial, asked: Instant::now(), more: false });
+                vec![track.clone()]
+            }
+        };
+        self.play_songs(format!("{} — {}", track.title, t(T::Radio)), uri, songs, 0);
+        self.go(route.clone());
+        // Its page may have been open already.
+        self.load_more(route);
     }
 
     pub fn set_volume(&mut self, volume: f32) {
@@ -1492,6 +1598,65 @@ impl Model {
         known
     }
 
+    /// Fetches all liked songs, unless they came a moment ago.
+    fn want_liked(&mut self) {
+        if !self.signed_in || self.net.is_none() || self.liked_waits || self.liked_until.is_some_and(|t| t > Instant::now()) {
+            return;
+        }
+        self.liked_waits = true;
+        self.liked_until = Some(Instant::now() + Duration::from_secs(600));
+        self.run(
+            |n| async move {
+                let (mut songs, mut at) = (Vec::new(), 0);
+                loop {
+                    let page = n.api.liked_songs(at, TRACKS).await?;
+                    songs.extend(page.items);
+                    match page.next.filter(|n| *n > at) {
+                        Some(next) => at = next,
+                        None => return Ok::<_, Error>(songs),
+                    }
+                }
+            },
+            |m, _, answer| {
+                m.liked_waits = false;
+                match answer {
+                    _ if !m.signed_in => {}
+                    Ok(songs) => (m.liked, m.liked_by) = (Some(Arc::new(songs)), None),
+                    Err(_) => m.liked_until = Some(Instant::now() + Duration::from_secs(60)),
+                }
+            },
+        );
+    }
+
+    /// What the user likes of this artist, as far as it is known. Asks for the rest.
+    pub fn liked_by(&mut self, artist: &Artist) -> Arc<LikedBy> {
+        self.want_liked();
+        if let Some((_, _, known)) = self.liked_by.as_ref().filter(|k| k.0 == artist.uri && k.1 == artist.releases.len()) {
+            return known.clone();
+        }
+        let theirs = |s: &&Track| s.artists.iter().any(|a| a.uri == artist.uri) && self.saved.get(&s.uri) != Some(&false);
+        let songs = self.liked.iter().flat_map(|l| l.iter()).filter(theirs).cloned().collect();
+        let uris: HashSet<&str> = artist.releases.iter().map(|r| r.card.uri.as_str()).collect();
+        let kept = self.library.ready().into_iter().flat_map(|l| l.iter()).map(|i| &i.card);
+        let releases = kept.filter(|c| c.kind == Kind::Album && uris.contains(c.uri.as_str()) && self.saved.get(&c.uri) != Some(&false)).cloned().collect();
+        let found = Arc::new(LikedBy { songs, releases });
+        self.liked_by = Some((artist.uri.clone(), artist.releases.len(), found.clone()));
+        found
+    }
+
+    pub fn open_liked_by(&mut self, artist: &Arc<Artist>) {
+        let route = Route::LikedBy(artist.uri.replacen("spotify:artist:", LIKED_BY, 1));
+        self.serial += 1;
+        let content = Load::Ready(Content::Artist(artist.clone()));
+        self.pages.insert(route.clone(), Entry { content, serial: self.serial, asked: Instant::now(), more: false });
+        self.go(route);
+    }
+
+    #[cfg(any(test, feature = "pictures"))]
+    pub fn put_liked(&mut self, songs: Vec<Track>) {
+        (self.liked, self.liked_by) = (Some(Arc::new(songs)), None);
+    }
+
     #[cfg(any(test, feature = "pictures"))]
     pub fn put_saved(&mut self, uri: &str, saved: bool) {
         self.saved.insert(uri.to_owned(), saved);
@@ -1502,17 +1667,31 @@ impl Model {
             return;
         }
         let before = self.saved.insert(uri.to_owned(), keep);
+        self.liked_by = None;
+        let taken = if keep { None } else { self.take_liked(uri) };
         let (own, uris) = (uri.to_owned(), vec![uri.to_owned()]);
         self.run(|n| async move { n.api.save(&uris, keep).await }, move |m, _, answer| {
             let song = own.starts_with("spotify:track:");
             match &answer {
                 Ok(()) if song => {
+                    m.liked_until = None;
                     if let Some(e) = m.pages.get_mut(&Route::Liked) {
                         e.asked = Instant::now().checked_sub(Duration::from_secs(9999)).unwrap_or(e.asked);
+                    }
+                    if !keep {
+                        // An older list may have come meanwhile.
+                        m.take_liked(&own);
+                        m.saved.insert(own, false);
+                    } else if m.route == Route::Liked {
+                        m.reload(Route::Liked);
                     }
                 }
                 Ok(()) => m.load_library(),
                 Err(_) => {
+                    m.liked_by = None;
+                    if let Some((at, song)) = taken {
+                        m.put_back_liked(at, song);
+                    }
                     match before {
                         Some(before) => m.saved.insert(own, before),
                         None => m.saved.remove(&own),
@@ -1527,6 +1706,35 @@ impl Model {
             };
             m.done(answer, good);
         });
+    }
+
+    /// Takes a song off the page of the liked songs. Returns it and where it stood.
+    fn take_liked(&mut self, uri: &str) -> Option<(usize, Track)> {
+        let Load::Ready(Content::Playlist(p)) = &mut self.pages.get_mut(&Route::Liked)?.content else { return None };
+        let at = p.tracks.items.iter().position(|s| s.uri == uri)?;
+        let tracks = &mut Arc::make_mut(p).tracks;
+        let song = tracks.items.remove(at);
+        tracks.total = tracks.total.saturating_sub(1);
+        // The songs that are still to come moved up by one.
+        tracks.next = tracks.next.map(|n| n.saturating_sub(1));
+        if let Some((_, next)) = self.rest.as_mut().filter(|r| r.0 == LIKED_SONGS) {
+            *next = next.saturating_sub(1);
+        }
+        Some((at, song))
+    }
+
+    fn put_back_liked(&mut self, at: usize, song: Track) {
+        let Some(Load::Ready(Content::Playlist(p))) = self.pages.get_mut(&Route::Liked).map(|e| &mut e.content) else { return };
+        if p.tracks.items.iter().any(|s| s.uri == song.uri) {
+            return;
+        }
+        let tracks = &mut Arc::make_mut(p).tracks;
+        tracks.items.insert(at.min(tracks.items.len()), song);
+        tracks.total += 1;
+        tracks.next = tracks.next.map(|n| n + 1);
+        if let Some((_, next)) = self.rest.as_mut().filter(|r| r.0 == LIKED_SONGS) {
+            *next += 1;
+        }
     }
 
     pub fn add_to_playlist(&mut self, playlist: String, songs: Vec<String>) {
@@ -1649,24 +1857,43 @@ impl Model {
         self.send(PlayerCommand::SetSoloist { program, restart });
     }
 
-    /// Some time after the start, so that it doesn't hold up anything.
-    fn look_for_update(&self) {
-        let ask = |_| async {
-            tokio::time::sleep(Duration::from_secs(8)).await;
+    /// Some time after the start, so that it doesn't hold up anything, and then again and again:
+    /// some leave the program open for days.
+    fn look_for_update(&self, wait: Duration) {
+        let ask = move |_| async move {
+            tokio::time::sleep(wait).await;
             update::latest().await
         };
         self.run(ask, |m, _, answer| {
             if let Some(release) = answer.ok().flatten().filter(update::Release::is_newer) {
-                m.say(crate::texts::fill(T::NewVersion, &release.version));
-                m.newer = Some(release);
+                m.offer(release);
             }
+            m.look_for_update(UPDATE_EVERY);
         });
+    }
+
+    /// Shows the button for the newer version. Tells about each version once.
+    pub fn offer(&mut self, release: update::Release) {
+        if self.newer.as_ref() != Some(&release) {
+            self.say(crate::texts::fill(T::NewVersion, &release.version));
+            self.newer = Some(release);
+        }
+    }
+
+    /// Only Windows replaces the program by itself, elsewhere the page with the files opens.
+    pub fn update_or_open(&mut self) {
+        if cfg!(windows) {
+            self.update_program();
+        } else if let Some(page) = update::page() {
+            open_page(&page);
+        }
     }
 
     /// Puts the new version in the place of this one and starts it.
     pub fn update_program(&mut self) {
-        let (Some(net), Some(release)) = (self.net.clone(), self.newer.clone()) else { return };
+        let Some(release) = self.newer.clone().filter(|_| !matches!(self.updating, Install::Running(_))) else { return };
         self.updating = Install::Running(0.);
+        let Some(net) = self.net.clone() else { return };
         let (jobs, waker) = (net.jobs.clone(), net.waker.clone());
         let progress = move |part: f32| {
             let _ = jobs.send(Box::new(move |m, _| {
@@ -1687,7 +1914,10 @@ impl Model {
                     m.say(t(T::DidNotWork));
                 }
             }
-            Err(e) => m.updating = Install::Failed(why_not(e)),
+            Err(e) => {
+                m.updating = Install::Failed(why_not(e));
+                m.say(t(why_not(e)));
+            }
         });
     }
 
@@ -1810,12 +2040,43 @@ async fn part(api: &Api, uri: &str, offset: usize, limit: usize) -> Result<Page<
     Ok(match Route::of_uri(uri) {
         Some(Route::Liked) => api.liked_songs(offset, limit).await?,
         Some(Route::Playlist(u)) => api.playlist(&u, offset, limit).await?.tracks,
+        Some(Route::Radio(u)) => all(radio(api, &u).await?.tracks.items.into_iter().skip(offset).collect()),
         Some(Route::Album(u)) => api.album(&u, offset).await?.tracks,
         Some(Route::Artist(u)) => all(api.artist(&u).await?.popular),
         Some(Route::Show(u)) => all(api.episodes(&api.show(&u).await?, 0).await?.items.into_iter().map(|e| e.track).collect()),
         Some(Route::Episode(u)) => all(vec![api.episode(&u).await?.track]),
         _ => all(vec![api.track(uri).await?]),
     })
+}
+
+/// What goes with the song of a radio, without the song itself.
+async fn radio_songs(api: &Api, uri: &str) -> Result<Vec<Track>, Error> {
+    let seed = seed_of(uri).ok_or(Error::Answer("radio"))?;
+    let mut uris = api.autoplay(&seed, &seed).await?;
+    uris.retain(|u| *u != seed);
+    uris.truncate(50);
+    let tracks: Vec<Track> = api.tracks(&uris).await.into_iter().flatten().collect();
+    if tracks.is_empty() { Err(Error::Answer("radio")) } else { Ok(tracks) }
+}
+
+async fn radio(api: &Api, uri: &str) -> Result<Playlist, Error> {
+    let mut page = radio_page(&api.track(&seed_of(uri).ok_or(Error::Answer("radio"))?).await?);
+    page.tracks.items.extend(radio_songs(api, uri).await?);
+    page.tracks.next = None;
+    Ok(page)
+}
+
+/// The page of a radio while only its song is known.
+fn radio_page(track: &Track) -> Playlist {
+    let artists: Vec<&str> = track.artists.iter().map(|a| a.name.as_str()).collect();
+    Playlist {
+        uri: track.uri.replacen("spotify:", STATION, 1),
+        name: t(T::SongRadio).to_owned(),
+        description: format!("{} — {}", track.title, artists.join(", ")),
+        art: track.art.clone(),
+        tracks: Page { items: vec![track.clone()], total: 1, next: Some(1) },
+        ..Default::default()
+    }
 }
 
 /// The name of the time zone, as Spotify wants it.
@@ -1957,6 +2218,97 @@ mod tests {
         assert_eq!(at(&m), None);
         m.play_songs("P".into(), uri.into(), songs(7), 0);
         assert_eq!(at(&m), None, "found by searching");
+    }
+
+    #[test]
+    fn the_radio_of_a_song_opens_as_a_list() {
+        let mut m = Model::quiet(Settings::default());
+        let song = |n: &str| Track { uri: format!("spotify:track:{n}"), title: n.into(), ..Default::default() };
+        let uri = "spotify:station:track:a";
+        assert_eq!(Route::of_uri(uri), Some(Route::Radio(uri.into())));
+        assert_eq!(seed_of(uri).as_deref(), Some("spotify:track:a"));
+        assert_eq!((seed_of("spotify:track:a"), Route::of_uri("spotify:station:artist:a")), (None, None));
+        let count = |m: &Model| match m.page() {
+            Load::Ready(Content::Playlist(p)) => p.tracks.items.len(),
+            _ => 0,
+        };
+        m.play_radio(&song("a"));
+        assert_eq!((m.route.clone(), count(&m)), (Route::Radio(uri.into()), 1), "the song itself is there at once");
+        assert_eq!(m.rest, Some((uri.to_owned(), 1)), "the queue waits for the others");
+        // They come in parts, and one part brought nothing.
+        let serial = m.serial;
+        assert!(!m.add_to_radio(uri, serial + 1, vec![song("z")], true), "an answer for another page");
+        assert!(m.add_to_radio(uri, serial, vec![song("b")], true));
+        assert_eq!((count(&m), m.rest.clone()), (2, Some((uri.to_owned(), 2))), "the first are there before the others");
+        assert!(m.add_to_radio(uri, serial, vec![], true));
+        assert_eq!((count(&m), m.rest.clone()), (2, Some((uri.to_owned(), 2))));
+        assert!(!m.add_to_radio(uri, serial, vec![song("c")], false));
+        assert_eq!(m.rest, None);
+        m.go(Route::Home);
+        m.play_radio(&song("a"));
+        assert_eq!((count(&m), m.rest.clone()), (3, None), "the same list as before");
+        // Spotify knows nothing that goes with it.
+        m.play_radio(&song("q"));
+        assert!(!m.add_to_radio("spotify:station:track:q", m.serial, vec![], false));
+        assert!(matches!(m.page(), Load::Failed));
+    }
+
+    #[test]
+    fn what_is_liked_of_an_artist() {
+        let mut m = Model::quiet(Settings::default());
+        let by = |uri: &str| vec![ArtistRef { uri: uri.into(), name: "A".into() }];
+        let song = |n: &str, artist: &str| Track { uri: format!("spotify:track:{n}"), artists: by(artist), ..Default::default() };
+        let card = |n: &str| Card { kind: Kind::Album, uri: format!("spotify:album:{n}"), ..Default::default() };
+        let release = |n: &str| Release { card: card(n), ..Default::default() };
+        let mut artist = Artist { uri: "spotify:artist:a".into(), releases: vec![release("1")], ..Default::default() };
+        let count = |m: &mut Model, artist: &Artist| {
+            let l = m.liked_by(artist);
+            (l.songs.len(), l.releases.len())
+        };
+        assert_eq!(count(&mut m, &artist), (0, 0));
+        m.library = Load::Ready(Arc::new(["2", "9"].map(|n| LibraryItem { card: card(n), ..Default::default() }).into()));
+        let both = Track { artists: [by("spotify:artist:b"), by("spotify:artist:a")].concat(), ..song("z", "") };
+        m.put_liked(vec![song("x", "spotify:artist:a"), song("y", "spotify:artist:b"), both]);
+        assert_eq!(count(&mut m, &artist), (2, 0));
+        // More of the releases came.
+        artist.releases.push(release("2"));
+        assert_eq!(count(&mut m, &artist), (2, 1));
+        m.set_saved("spotify:track:x", false);
+        assert_eq!(count(&mut m, &artist), (1, 1), "gone at once");
+        let artist = Arc::new(artist);
+        m.open_liked_by(&artist);
+        let uri = "spotify:collection:artist:a";
+        assert_eq!(m.route, Route::LikedBy(uri.into()));
+        assert_eq!((Route::of_uri(uri), artist_of(uri).as_deref()), (Some(m.route.clone()), Some("spotify:artist:a")));
+        assert!(m.page().ready().is_some());
+        assert_eq!((artist_of(LIKED_SONGS), Route::of_uri(LIKED_SONGS)), (None, Some(Route::Liked)));
+    }
+
+    #[test]
+    fn a_song_leaves_the_liked_ones_at_once() {
+        let mut m = Model::quiet(Settings::default());
+        let song = |n: char| Track { uri: format!("spotify:track:{n}"), title: n.into(), ..Default::default() };
+        let list = Playlist { uri: LIKED_SONGS.into(), tracks: Page { items: "abc".chars().map(song).collect(), total: 9, next: Some(3) }, ..Default::default() };
+        m.put_page(Route::Liked, Load::Ready(Content::Playlist(Arc::new(list))));
+        m.route = Route::Liked;
+        m.play_songs("L".into(), LIKED_SONGS.into(), "abc".chars().map(song).collect(), 0);
+        let seen = |m: &Model| match m.page() {
+            Load::Ready(Content::Playlist(p)) => (p.tracks.items.iter().map(|t| t.title.clone()).collect::<String>(), p.tracks.total, p.tracks.next),
+            _ => Default::default(),
+        };
+        m.set_saved("spotify:track:b", false);
+        assert_eq!(seen(&m), ("ac".into(), 8, Some(2)));
+        assert_eq!(m.rest, Some((LIKED_SONGS.into(), 2)), "no song that is still to come is lost");
+        m.set_saved("spotify:track:x", false);
+        m.set_saved("spotify:album:a", false);
+        assert_eq!(seen(&m).0, "ac");
+        // Spotify said no.
+        let taken = m.take_liked("spotify:track:a").unwrap();
+        assert_eq!(seen(&m).0, "c");
+        m.put_back_liked(taken.0, taken.1.clone());
+        m.put_back_liked(taken.0, taken.1);
+        assert_eq!(seen(&m), ("ac".into(), 8, Some(2)));
+        assert_eq!(m.rest, Some((LIKED_SONGS.into(), 2)));
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub fn draw(ui: &mut Ui, m: &mut Model, area: Rect) {
             Content::Home(h) => home(ui, m, area, Some(h), false),
             Content::Playlist(p) => playlist(ui, m, area, &p),
             Content::Album(a) => album(ui, m, area, &a),
+            Content::Artist(a) if matches!(m.route, Route::LikedBy(_)) => liked_by(ui, m, area, &a),
             Content::Artist(a) => artist(ui, m, area, &a),
             Content::Show(s) => show(ui, m, area, &s),
             Content::Episode(e) => episode(ui, m, area, &e),
@@ -370,7 +371,7 @@ fn head(ui: &mut Ui, m: &mut Model, a: Rect, h: &Head, list: &SongList, tracks: 
             m.play_songs(list.label.clone(), list.uri.clone(), tracks.to_vec(), any(tracks.len()));
         }
     }
-    let can_save = list.playlist.is_none() && list.uri.starts_with("spotify:") && list.uri != LIKED_SONGS;
+    let can_save = list.playlist.is_none() && list.uri.starts_with("spotify:") && !list.uri.starts_with(STATION) && !list.uri.starts_with("spotify:collection:");
     if can_save {
         let saved = m.is_saved(&list.uri) == Some(true);
         let icon = if saved { Icon::Check } else { Icon::Plus };
@@ -431,8 +432,9 @@ fn playlist(ui: &mut Ui, m: &mut Model, area: Rect, p: &Arc<Playlist>) {
     let liked = m.route == Route::Liked;
     let own = !liked && m.is_own(p);
     let name = if liked { t(T::LikedSongs).to_owned() } else { p.name.clone() };
+    let radio = matches!(m.route, Route::Radio(_));
     let uri = if liked { LIKED_SONGS.to_owned() } else { p.uri.clone() };
-    let list = SongList { label: name.clone(), uri: uri.clone(), playlist: own.then(|| uri.clone()), album: false, added: true };
+    let list = SongList { label: name.clone(), uri: uri.clone(), playlist: own.then(|| uri.clone()), album: false, added: !radio };
     page(ui, m, area, |ui, m, a| {
         let whole = p.tracks.next.is_none();
         let mut say = facts(p.tracks.total.max(p.tracks.items.len()), &p.tracks.items, whole);
@@ -441,7 +443,7 @@ fn playlist(ui: &mut Ui, m: &mut Model, area: Rect, p: &Arc<Playlist>) {
         }
         let h = Head { art: &p.art, icon: if liked { Icon::Heart } else { Icon::Note }, title: &name, facts: say, by: Vec::new() };
         let c = Card { kind: if liked { Kind::LikedSongs } else { Kind::Playlist }, uri: uri.clone(), title: name.clone(), art: p.art.clone(), ..Default::default() };
-        let mut y = a.y + head(ui, m, a, &h, &list, &p.tracks.items, Some(Item::Card(c))) + 12.;
+        let mut y = a.y + head(ui, m, a, &h, &list, &p.tracks.items, (!radio).then_some(Item::Card(c))) + 12.;
         if !p.description.is_empty() {
             y += ui.paint.paragraph(rect(a.x, y, a.w.min(900.), 60.), &p.description, Font::regular(13.5), ui.theme.second, 3, Align::Left) + 6.;
         }
@@ -453,27 +455,34 @@ fn playlist(ui: &mut Ui, m: &mut Model, area: Rect, p: &Arc<Playlist>) {
             }
             return y - a.y + 340.;
         }
-        order_button(ui, m, rect(a.x, y, 240., 36.));
-        let w = (a.w - 260.).clamp(0., 280.);
-        if w > 120. {
-            let mut text = std::mem::take(&mut m.song_text);
-            search_box(ui, Id::new("song search"), rect(a.right() - w, y, w, 36.), &mut text, t(T::SearchHere));
-            m.song_text = text;
-        }
-        y += 46.;
-        let order = arrange(&p.tracks.items, m.settings.song_order, &m.song_text);
-        y += song_heads(ui, rect(a.x, y, a.w, 0.), &list);
-        if order.as_ref().is_some_and(Vec::is_empty) {
-            notice(ui, rect(a.x, y, a.w, 300.), Icon::Search, t(T::NothingFound), "", None);
-            return y - a.y + 300.;
-        }
-        y += songs(ui, m, Id::new("songs"), rect(a.x, y, a.w, 0.), &list, &p.tracks.items, order.as_deref());
+        y += ordered_songs(ui, m, rect(a.x, y, a.w, 0.), &list, &p.tracks.items);
         if !whole {
             spinner(ui, rect(a.center().0 - 12., y + 16., 24., 24.), ui.theme.second);
             y += 56.;
         }
         y - a.y
     });
+}
+
+/// Songs with a choice of their order and a field to search in them.
+fn ordered_songs(ui: &mut Ui, m: &mut Model, a: Rect, list: &SongList, all: &[Track]) -> f32 {
+    let mut y = a.y;
+    order_button(ui, m, rect(a.x, y, 240., 36.));
+    let w = (a.w - 260.).clamp(0., 280.);
+    if w > 120. {
+        let mut text = std::mem::take(&mut m.song_text);
+        search_box(ui, Id::new("song search"), rect(a.right() - w, y, w, 36.), &mut text, t(T::SearchHere));
+        m.song_text = text;
+    }
+    y += 46.;
+    let order = arrange(all, m.settings.song_order, &m.song_text);
+    y += song_heads(ui, rect(a.x, y, a.w, 0.), list);
+    if order.as_ref().is_some_and(Vec::is_empty) {
+        notice(ui, rect(a.x, y, a.w, 300.), Icon::Search, t(T::NothingFound), "", None);
+        return y - a.y + 300.;
+    }
+    y += songs(ui, m, Id::new("songs"), rect(a.x, y, a.w, 0.), list, all, order.as_deref());
+    y - a.y
 }
 
 fn album(ui: &mut Ui, m: &mut Model, area: Rect, al: &Arc<Album>) {
@@ -537,10 +546,21 @@ fn artist(ui: &mut Ui, m: &mut Model, area: Rect, ar: &Arc<Artist>) {
             m.set_saved(&ar.uri, !following);
         }
         y += 72.;
+        let liked = m.liked_by(ar);
+        let likes = !liked.songs.is_empty() || !liked.releases.is_empty();
+        // Beside the songs when there is room.
+        let beside = likes && !ar.popular.is_empty() && a.w >= 880.;
+        if beside {
+            you_liked(ui, m, rect(a.right() - 290., y, 290., 0.), ar, &liked);
+        }
         if !ar.popular.is_empty() {
             heading(ui, rect(a.x, y, a.w, 34.), t(T::Popular));
             y += 44.;
-            y += songs(ui, m, Id::new("popular"), rect(a.x, y, a.w, 0.), &list, &ar.popular, None) + 34.;
+            let w = if beside { a.w - 320. } else { a.w };
+            y += songs(ui, m, Id::new("popular"), rect(a.x, y, w, 0.), &list, &ar.popular, None) + 34.;
+        }
+        if likes && !beside {
+            y += you_liked(ui, m, rect(a.x, y, a.w.min(420.), 0.), ar, &liked) + 34.;
         }
         for (name, kinds) in [(T::Albums, &[AlbumType::Album][..]), (T::Singles, &[AlbumType::Single, AlbumType::Ep]), (T::Compilations, &[AlbumType::Compilation])] {
             let cards: Vec<Card> = ar.releases.iter().filter(|r| kinds.contains(&r.kind)).map(|r| r.card.clone()).collect();
@@ -552,6 +572,63 @@ fn artist(ui: &mut Ui, m: &mut Model, area: Rect, ar: &Arc<Artist>) {
             y += shelf(ui, m, Id::new("featuring"), rect(a.x, y, a.w, 0.), t(T::Featuring), &ar.featuring);
         }
         y += about(ui, m, rect(a.x, y, a.w, 0.), ar);
+        y - a.y
+    });
+}
+
+/// How much of an artist the user likes. A press shows it.
+fn you_liked(ui: &mut Ui, m: &mut Model, a: Rect, ar: &Arc<Artist>, liked: &LikedBy) -> f32 {
+    let theme = ui.theme;
+    heading(ui, rect(a.x, a.y, a.w, 34.), t(T::YouLiked));
+    let row = rect(a.x - 8., a.y + 44., a.w + 8., 92.);
+    let r = ui.button(Id::new("you liked"), row);
+    if r.hovered || r.focused {
+        ui.paint.fill(row, 12., Color::WHITE.alpha(0.07));
+    }
+    let picture = rect(a.x, row.y + 8., 76., 76.);
+    ui.cover(picture, 38., art_url(&ar.avatar, 76.), Icon::Person);
+    ui.paint.icon(rect(picture.right() - 24., picture.bottom() - 22., 22., 22.), Icon::Heart, 18., theme.accent);
+    let mut say = Vec::new();
+    if !liked.songs.is_empty() {
+        say.push(texts::songs(liked.songs.len() as u64));
+    }
+    if !liked.releases.is_empty() {
+        say.push(texts::releases(liked.releases.len() as u64));
+    }
+    let (x, w) = (picture.right() + 16., row.right() - picture.right() - 24.);
+    ui.paint.text(rect(x, row.y + 22., w, 24.), &say.join("  ·  "), Font::bold(15.), theme.text);
+    ui.paint.text(rect(x, row.y + 47., w, 20.), &texts::fill(T::ByName, &ar.name), Font::regular(13.5), theme.second);
+    if r.clicked {
+        m.open_liked_by(ar);
+    }
+    136.
+}
+
+fn liked_by(ui: &mut Ui, m: &mut Model, area: Rect, ar: &Arc<Artist>) {
+    let liked = m.liked_by(ar);
+    let uri = m.route.uri().unwrap_or_default().to_owned();
+    let list = SongList { label: format!("{} — {}", t(T::YouLiked), ar.name), uri, playlist: None, album: false, added: true };
+    page(ui, m, area, |ui, m, a| {
+        let mut say = Vec::new();
+        if !liked.songs.is_empty() {
+            say.push(facts(liked.songs.len(), &liked.songs, true));
+        }
+        if !liked.releases.is_empty() {
+            say.push(texts::releases(liked.releases.len() as u64));
+        }
+        let by = vec![ArtistRef { uri: ar.uri.clone(), name: ar.name.clone() }];
+        let h = Head { art: &ar.avatar, icon: Icon::Person, title: t(T::YouLiked), facts: say.join("  ·  "), by };
+        let mut y = a.y + head(ui, m, a, &h, &list, &liked.songs, None) + 24.;
+        if liked.songs.is_empty() && liked.releases.is_empty() {
+            notice(ui, rect(a.x, y, a.w, 340.), Icon::Heart, t(T::NoLikes), t(T::NoLikesWhy), None);
+            return y - a.y + 340.;
+        }
+        if !liked.songs.is_empty() {
+            y += ordered_songs(ui, m, rect(a.x, y, a.w, 0.), &list, &liked.songs) + 34.;
+        }
+        if !liked.releases.is_empty() {
+            y += shelf(ui, m, Id::new("liked releases"), rect(a.x, y, a.w, 0.), t(T::Releases), &liked.releases);
+        }
         y - a.y
     });
 }

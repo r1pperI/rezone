@@ -198,7 +198,7 @@ fn one_step(ui: &mut Ui, m: &mut Model, area: Rect, i: usize, now: usize) {
     if i == 3 {
         say = say.replace("{}", brand::NAME);
     }
-    ui.paint.paragraph(inner, &say, Font::regular(13.).leading(1.4), color, 4, Align::Left);
+    ui.paint.paragraph(inner, &say, Font::regular(13.).leading(1.4), color, if i == 3 { 5 } else { 4 }, Align::Left);
     let y = area.bottom() - 54.;
     match i {
         1 if active => match m.install.clone() {
@@ -228,7 +228,7 @@ fn one_step(ui: &mut Ui, m: &mut Model, area: Rect, i: usize, now: usize) {
                 m.save_key();
             }
         }
-        3 if active => spinner(ui, rect(inner.x, y + 8., 22., 22.), theme.accent),
+        3 if active => spinner(ui, rect(inner.x, y + 20., 22., 22.), theme.accent),
         _ => {}
     }
 }

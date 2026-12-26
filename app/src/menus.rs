@@ -335,10 +335,10 @@ fn size(ui: &mut Ui, list: &[Entry], least: f32) -> (f32, f32) {
 
 struct Outcome {
     chosen: Option<Action>,
-    /// The second list that the pointer asks for, and where its row is.
+    /// The second list that is asked for, and where its row is.
     sub: Option<(&'static str, f32)>,
-    /// The pointer is on another row.
-    elsewhere: bool,
+    /// The same of the one that is open.
+    open: Option<(&'static str, f32)>,
 }
 
 fn list(ui: &mut Ui, id: Id, area: Rect, all: Vec<Entry>, open: Option<&'static str>) -> Outcome {
@@ -346,7 +346,7 @@ fn list(ui: &mut Ui, id: Id, area: Rect, all: Vec<Entry>, open: Option<&'static 
     ui.paint.shadow(area.moved(0., 8.), 12., 28., Color::BLACK.alpha(0.6));
     ui.paint.outline(area, 10., theme.menu, 1., theme.line);
     ui.blocker(id, area);
-    let mut out = Outcome { chosen: None, sub: None, elsewhere: false };
+    let mut out = Outcome { chosen: None, sub: None, open: None };
     let inner = area.pad(0., 8.);
     let high: f32 = all.iter().map(|e| if matches!(e, Entry::Line) { 9. } else { ROW_HIGH }).sum();
     let at = ui.begin_scroll(id.with("scroll"), inner, Axis::Y);
@@ -365,7 +365,6 @@ fn list(ui: &mut Ui, id: Id, area: Rect, all: Vec<Entry>, open: Option<&'static 
             Entry::Row { icon, text, danger, on, action } => {
                 let own = id.with(i);
                 let r = ui.button(own, row);
-                out.elsewhere |= r.hovered;
                 if r.hovered || r.focused {
                     ui.paint.fill(row, 7., Color::WHITE.alpha(0.08));
                 }
@@ -388,8 +387,11 @@ fn list(ui: &mut Ui, id: Id, area: Rect, all: Vec<Entry>, open: Option<&'static 
                 ui.paint.icon(rect(area.x + 20., y, 18., ROW_HIGH), icon, 16., theme.text.alpha(0.85));
                 ui.paint.text(rect(area.x + 50., y, area.w - 80., ROW_HIGH), &text, Font::regular(14.5), theme.text);
                 ui.paint.icon(rect(area.right() - 32., y, 16., ROW_HIGH), Icon::Right, 13., theme.second);
-                if r.hovered || r.clicked || open == Some(name) {
+                if r.hovered || r.clicked {
                     out.sub = Some((name, y));
+                }
+                if open == Some(name) {
+                    out.open = Some((name, y));
                 }
             }
         }
@@ -406,6 +408,25 @@ pub fn draw(ui: &mut Ui, m: &mut Model) {
     if m.dialog.is_some() {
         ui.level(60, |ui| dialog(ui, m));
     }
+}
+
+/// Whether the pointer went away from the second list for good. The way to it may lead over a
+/// corner of something else, and who opened it with the keyboard has the pointer anywhere.
+fn left_alone(ui: &mut Ui, open: &mut OpenMenu, row: Rect, place: Rect) -> bool {
+    const WAIT: Duration = Duration::from_millis(250);
+    let Some(at) = ui.pointer else { return false };
+    if row.contains(at) || place.contains(at) {
+        (open.over, open.left) = (true, None);
+        return false;
+    }
+    if !open.over {
+        return false;
+    }
+    let away = ui.now.saturating_duration_since(*open.left.get_or_insert(ui.now));
+    if away < WAIT {
+        ui.repaint_in(WAIT - away);
+    }
+    away >= WAIT
 }
 
 fn menu(ui: &mut Ui, m: &mut Model) {
@@ -430,14 +451,12 @@ fn menu(ui: &mut Ui, m: &mut Model) {
     let id = Id::new("menu");
     let out = ui.faded(if ui.still { 1. } else { shown.max(0.15) }, |ui| list(ui, id, area, all, open.sub));
     let mut chosen = out.chosen;
-    if out.elsewhere {
-        open.sub = None;
-    }
-    if let Some((name, row)) = out.sub {
+    if let Some((name, row)) = out.sub.or(out.open) {
         if open.sub != Some(name) {
             open.search.clear();
+            (open.sub, open.over, open.left) = (Some(name), false, None);
+            ui.repaint();
         }
-        open.sub = Some(name);
         let entries = sub_entries(m, &open.item, name, &open.search);
         let search = name == "playlists" && (entries.len() > 9 || !open.search.is_empty());
         let (w, h) = size(ui, &entries, 210.);
@@ -445,20 +464,26 @@ fn menu(ui: &mut Ui, m: &mut Model) {
         let h = (h + top).min(ui.height * 0.7).min(440.);
         let x = if area.right() + w - 4. > ui.width - 8. { area.x - w + 4. } else { area.right() - 4. };
         let place = rect(x, (row - 8.).min(ui.height - h - 8.).max(8.), w, h);
-        ui.level(42, |ui| {
-            let mut inner = place;
-            if search {
-                ui.paint.shadow(place.moved(0., 8.), 12., 28., Color::BLACK.alpha(0.6));
-                ui.paint.outline(place, 10., ui.theme.menu, 1., ui.theme.line);
-                ui.blocker(Id::new("menu search box"), place);
-                inner.cut_top(top);
-                search_box(ui, Id::new("menu search"), rect(place.x + 10., place.y + 10., place.w - 20., 34.), &mut open.search, t(T::Search));
-            }
-            let out = list(ui, Id::new("submenu"), inner, entries, None);
-            if out.chosen.is_some() {
-                chosen = out.chosen;
-            }
-        });
+        if left_alone(ui, &mut open, rect(area.x, row, area.w, ROW_HIGH), place) {
+            (open.sub, open.over, open.left) = (None, false, None);
+            open.search.clear();
+            ui.repaint();
+        } else {
+            ui.level(42, |ui| {
+                let mut inner = place;
+                if search {
+                    ui.paint.shadow(place.moved(0., 8.), 12., 28., Color::BLACK.alpha(0.6));
+                    ui.paint.outline(place, 10., ui.theme.menu, 1., ui.theme.line);
+                    ui.blocker(Id::new("menu search box"), place);
+                    inner.cut_top(top);
+                    search_box(ui, Id::new("menu search"), rect(place.x + 10., place.y + 10., place.w - 20., 34.), &mut open.search, t(T::Search));
+                }
+                let out = list(ui, Id::new("submenu"), inner, entries, None);
+                if out.chosen.is_some() {
+                    chosen = out.chosen;
+                }
+            });
+        }
     }
     match chosen {
         Some(action) => {

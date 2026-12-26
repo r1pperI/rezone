@@ -23,7 +23,9 @@ pub const TRACKS: usize = 500;
 /// In the first request while somebody waits for them: a short answer comes sooner.
 pub const FIRST_TRACKS: usize = 100;
 /// Songs that are asked for one by one, at the same time.
-const AT_ONCE: usize = 6;
+const AT_ONCE: usize = 8;
+/// The others don't wait longer than this for one that is late.
+const LATE: Duration = Duration::from_secs(6);
 
 /// The one client for everything, so that connections are shared.
 pub fn client() -> reqwest::Client {
@@ -307,7 +309,7 @@ impl Api {
     /// Several songs, in the order of `uris`. `None` for those that did not come.
     pub async fn tracks(&self, uris: &[String]) -> Vec<Option<Track>> {
         use futures_util::StreamExt;
-        futures_util::stream::iter(uris.to_vec()).map(|uri| async move { self.track(&uri).await.ok() }).buffered(AT_ONCE).collect().await
+        futures_util::stream::iter(uris.to_vec()).map(|uri| async move { tokio::time::timeout(LATE, self.track(&uri)).await.ok()?.ok() }).buffered(AT_ONCE).collect().await
     }
 
     pub async fn credits(&self, uri: &str) -> Result<Credits, Error> {

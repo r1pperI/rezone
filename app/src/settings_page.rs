@@ -351,7 +351,7 @@ pub fn draw(ui: &mut Ui, m: &mut Model, area: Rect) {
                 (Some(name), state) if cfg!(windows) => {
                     let why = if let Install::Failed(why) = state { t(why) } else { "" };
                     if r.button(ui, &name, why, T::Update) {
-                        m.update_program();
+                        m.update_or_open();
                     }
                 }
                 (newer, _) => {

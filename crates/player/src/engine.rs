@@ -124,6 +124,13 @@ impl PlayerState {
         self.playing && !self.paused
     }
 
+    /// How long the song is. Soloist leaves out what a crossfade set in the account takes from the
+    /// end, up to 12 seconds. Lists and other apps of Spotify don't.
+    pub fn length(&self) -> u64 {
+        let own = self.now_playing.as_ref().map_or(0, |t| t.duration_ms);
+        if self.duration_ms > 0 && own.saturating_sub(self.duration_ms) <= 12_500 { own.max(self.duration_ms) } else { self.duration_ms }
+    }
+
     /// Where the song is right now, without asking the engine.
     pub fn position_now(&self) -> u64 {
         let moved = if self.is_playing() && !self.audio_loading { self.position_at.elapsed().as_millis() as u64 } else { 0 };
@@ -628,5 +635,21 @@ impl Engine {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crossfade_makes_no_song_shorter() {
+        let state = |own, soloist| PlayerState { now_playing: Some(Track { duration_ms: own, ..Default::default() }), duration_ms: soloist, ..Default::default() };
+        assert_eq!(state(105_671, 102_672).length(), 105_671);
+        assert_eq!(state(105_671, 105_671).length(), 105_671);
+        assert_eq!(state(0, 90_000).length(), 90_000, "nothing else is known");
+        assert_eq!(state(105_000, 106_000).length(), 106_000);
+        assert_eq!(state(200_000, 100_000).length(), 100_000, "that is no crossfade");
+        assert_eq!(PlayerState::default().length(), 0);
     }
 }

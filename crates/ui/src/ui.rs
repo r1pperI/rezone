@@ -246,6 +246,8 @@ pub struct Ui {
     scroll_hits: Vec<ScrollHit>,
     seen_scroll_hits: Vec<ScrollHit>,
     scrolls: HashMap<Id, Scroll>,
+    /// The wheel was turned over something that is no page. See [`Ui::wheel_over`].
+    turned: Option<(Id, f32)>,
     scrolling: Vec<(Id, Axis, Rect)>,
     hot: Option<Id>,
     pub(crate) active: Option<Id>,
@@ -303,6 +305,7 @@ impl Default for Ui {
             scroll_hits: Vec::new(),
             seen_scroll_hits: Vec::new(),
             scrolls: HashMap::new(),
+            turned: None,
             scrolling: Vec::new(),
             hot: None,
             active: None,
@@ -373,7 +376,7 @@ impl Ui {
         self.scroll_hits.clear();
         self.clicked.clear();
         (self.doubled, self.right, self.middle, self.dropped, self.tip) = (None, None, None, None, None);
-        self.right_at = None;
+        (self.right_at, self.turned) = (None, None);
         self.keys.clear();
         self.typed.clear();
         self.files.clear();
@@ -457,6 +460,8 @@ impl Ui {
                     }
                 }
             }
+            // Pages go on only as long as the wheel is held down.
+            Event::Release(Button::Middle) => self.wheel = None,
             Event::Release(_) => {}
             Event::Wheel { x, y, exact } => {
                 let Some(at) = self.pointer else { return };
@@ -465,7 +470,12 @@ impl Ui {
                     if by == 0. {
                         continue;
                     }
-                    let Some(scroll) = self.scroll_under(at, axis).and_then(|id| self.scrolls.get_mut(&id)) else { continue };
+                    let Some(id) = self.scroll_under(at, axis) else { continue };
+                    let Some(scroll) = self.scrolls.get_mut(&id) else {
+                        let before = self.turned.filter(|t| t.0 == id).map_or(0., |t| t.1);
+                        self.turned = Some((id, before + by / 100.));
+                        continue;
+                    };
                     scroll.to = (scroll.to - by).clamp(0., scroll.most());
                     if exact || self.still {
                         scroll.at = scroll.to;
@@ -745,6 +755,13 @@ impl Ui {
         new
     }
 
+    /// How far the wheel was turned over this place, in clicks of the wheel, away from the user
+    /// above 0. What lies below doesn't scroll then.
+    pub fn wheel_over(&mut self, id: Id, area: Rect) -> f32 {
+        self.scroll_hits.push(ScrollHit { level: self.paint.level, id, area: area.meet(&self.paint.clip), axis: Axis::Y });
+        self.turned.filter(|t| t.0 == id).map_or(0., |t| t.1)
+    }
+
     /// Whether the button of the mouse is down, or was let go just now to click.
     pub fn is_pressed(&self) -> bool {
         self.active.is_some() || !self.clicked.is_empty()
@@ -894,9 +911,15 @@ impl Ui {
         }
     }
 
+    /// Where the round mark is: in the place of the pointer, but always inside the window.
+    fn wheel_mark(&self) -> Option<(f32, f32)> {
+        let (x, y) = self.wheel.as_ref().map(|w| self.pointer.unwrap_or(w.origin))?;
+        Some((x.min(self.width - 16.).max(16.), y.min(self.height - 16.).max(16.)))
+    }
+
     fn draw_wheel(&mut self) {
-        let Some(wheel) = &self.wheel else { return };
-        let ((x, y), axis) = (wheel.origin, wheel.axis);
+        let (Some(wheel), Some((x, y))) = (&self.wheel, self.wheel_mark()) else { return };
+        let axis = wheel.axis;
         let accent = self.theme.accent;
         self.paint.shadow(rect(x - 14., y - 12., 28., 28.), 14., 10., Color::BLACK.alpha(0.5));
         self.paint.outline(rect(x - 14., y - 14., 28., 28.), 14., Color::hex(0x1b1b20).alpha(0.95), 1.5, Color::WHITE.alpha(0.35));
@@ -1052,8 +1075,40 @@ mod tests {
             t.frame(&[Event::PointerMoved(20., -80.)], draw);
         }
         assert_eq!(t.ui.scroll_at(outer), 0.);
-        t.frame(&LEFT, draw);
-        assert_eq!(t.ui.cursor, Cursor::Arrow);
+        assert_eq!(t.ui.wheel_mark(), Some((20., 16.)), "at the edge when the pointer is outside");
+        t.frame(&[Event::PointerMoved(60., 45.)], draw);
+        assert_eq!(t.ui.wheel_mark(), Some((60., 45.)), "goes with the pointer");
+        t.frame(&[Event::PointerMoved(20., 200.)], draw);
+        t.frame(&[Event::Release(Button::Middle)], draw);
+        assert_eq!((t.ui.cursor, t.ui.wheel_mark()), (Cursor::Arrow, None));
+        let at = t.ui.scroll_at(outer);
+        for _ in 0..60 {
+            t.frame(&[], draw);
+        }
+        assert_eq!(t.ui.scroll_at(outer), at, "stays where it was let go");
+    }
+
+    #[test]
+    fn wheel_over_a_control_leaves_the_page_alone() {
+        let mut t = Test::new();
+        let page = Id::new("page");
+        let draw = |ui: &mut Ui| {
+            let area = rect(0., 0., 200., 100.);
+            ui.begin_scroll(page, area, Axis::Y);
+            let by = ui.wheel_over(Id::new("volume"), rect(0., 0., 50., 50.));
+            ui.end_scroll(area, 500.);
+            by
+        };
+        let turn = |y: f32| Event::Wheel { x: 0., y, exact: false };
+        t.frame(&[Event::PointerMoved(20., 20.)], draw);
+        assert_eq!(t.frame(&[turn(-100.), turn(-100.)], draw), -2.);
+        assert_eq!(t.frame(&[], draw), 0., "only once");
+        assert_eq!(t.ui.scroll_at(page), 0.);
+        assert_eq!(t.frame(&[Event::PointerMoved(120., 20.), turn(-100.)], draw), 0.);
+        for _ in 0..60 {
+            t.frame(&[], draw);
+        }
+        assert_eq!(t.ui.scroll_at(page), 100.);
     }
 
     #[test]

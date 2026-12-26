@@ -23,6 +23,10 @@ pub const DEVICE_NAME: &str = motter_core::brand::NAME;
 /// Soloist's exit code once its build is 90 days old.
 const EXPIRED: i32 = 10;
 
+/// Soloist says for the first seconds that nobody is signed in, also when it was paired long
+/// ago. For so long that is not believed.
+const SIGNS_IN: Duration = Duration::from_secs(15);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SoloistStatus {
     /// Not told to run.
@@ -120,7 +124,10 @@ pub(crate) struct Soloist {
 
 impl Soloist {
     pub fn spawn() -> Self {
-        Self::with(SoloistStatus::Off, |service| async move { service.run().await })
+        Self::with(SoloistStatus::Off, |mut service| async move {
+            service.paired = Some(soloist::key_path().with_file_name("soloist.paired"));
+            service.run().await
+        })
     }
 
     /// Connects to a server that is already there, for tests.
@@ -135,7 +142,7 @@ impl Soloist {
         let (orders, inbox) = unbounded_channel();
         let (outbox, events) = mpsc::channel();
         let info = Arc::new(Mutex::new(SoloistInfo { status, ..Default::default() }));
-        let service = Service { inbox, outbox, info: info.clone(), config: None };
+        let service = Service { inbox, outbox, info: info.clone(), config: None, paired: None, signs_in: SIGNS_IN };
         std::thread::spawn(move || {
             if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 rt.block_on(run(service));
@@ -221,6 +228,9 @@ struct Service {
     outbox: Sender<Event>,
     info: Arc<Mutex<SoloistInfo>>,
     config: Option<Config>,
+    /// An empty file that is there once a listener chose the device in a Spotify app.
+    paired: Option<PathBuf>,
+    signs_in: Duration,
 }
 
 impl Service {
@@ -230,6 +240,19 @@ impl Service {
 
     fn status(&self, status: SoloistStatus) {
         self.set(|i| i.status = status);
+    }
+
+    fn was_paired(&self) -> bool {
+        self.paired.as_ref().is_some_and(|p| p.is_file())
+    }
+
+    fn remember_paired(&self, yes: bool) {
+        if yes == self.was_paired() {
+            return;
+        }
+        if let Some(path) = &self.paired {
+            let _ = if yes { std::fs::write(path, "") } else { std::fs::remove_file(path) };
+        }
     }
 
     async fn run(mut self) {
@@ -298,6 +321,7 @@ impl Service {
             if let Ok(data) = soloist::data_dir(program) {
                 let _ = std::fs::remove_file(data.join("credentials").join("api_key"));
             }
+            self.remember_paired(false);
             return Err(SoloistStatus::NoKey);
         }
         self.set(|i| *i = SoloistInfo { status: SoloistStatus::Starting, ..Default::default() });
@@ -343,6 +367,8 @@ impl Service {
             }
         }
         let mut tick = tokio::time::interval(Duration::from_millis(500));
+        // Until when "nobody is signed in" is not believed, and whether it was said.
+        let (mut until, mut said) = (self.was_paired().then(|| Instant::now() + self.signs_in), false);
         loop {
             tokio::select! {
                 order = self.inbox.recv() => match order {
@@ -355,7 +381,15 @@ impl Service {
                         let Ok(value) = serde_json::from_str::<Value>(&text) else { continue };
                         if value["type"] == "auth_state" {
                             let ready = value["logged_in"] == true;
-                            self.status(if ready { SoloistStatus::Ready } else { SoloistStatus::Pairing });
+                            if ready {
+                                until = None;
+                                self.remember_paired(true);
+                                self.status(SoloistStatus::Ready);
+                            } else if until.is_some() {
+                                said = true;
+                            } else {
+                                self.status(SoloistStatus::Pairing);
+                            }
                         } else if let Some(event) = parse(&value) {
                             if self.outbox.send(event).is_err() { return End::Quit }
                         }
@@ -370,7 +404,15 @@ impl Service {
                         return End::Lost;
                     }
                 },
-                _ = tick.tick() => if let Some(code) = running.as_mut().and_then(|r| r.exited()) { return End::Exited(code) },
+                _ = tick.tick() => {
+                    if let Some(code) = running.as_mut().and_then(|r| r.exited()) { return End::Exited(code) }
+                    if until.is_some_and(|u| u <= Instant::now()) {
+                        until = None;
+                        if said {
+                            self.status(SoloistStatus::Pairing);
+                        }
+                    }
+                }
             }
         }
     }
@@ -710,6 +752,68 @@ mod tests {
             note(line, &mut info);
         }
         assert_eq!(info, SoloistInfo { days_left: Some(89), version: "2.1.1.8".into(), device_id: "26b3859c-4a00".into(), ..Default::default() });
+    }
+
+    /// Talks to a made-up Soloist that says these things about the sign-in, each after a while.
+    fn told(paired: &Path, signs_in: u64, says: &'static [(u64, bool)]) -> Soloist {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut socket = tokio_tungstenite::tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            for (wait, logged_in) in says {
+                std::thread::sleep(Duration::from_millis(*wait));
+                socket.send(Message::text(json!({ "type": "auth_state", "logged_in": logged_in }).to_string())).unwrap();
+            }
+            std::thread::sleep(Duration::from_secs(20));
+        });
+        let paired = Some(paired.to_owned());
+        Soloist::with(SoloistStatus::Starting, move |mut service| async move {
+            (service.paired, service.signs_in) = (paired, Duration::from_millis(signs_in));
+            service.talk(port, None).await;
+        })
+    }
+
+    /// The first status after `Starting`, and after how long it came.
+    fn first_status(service: &Soloist) -> (SoloistStatus, Duration) {
+        let start = Instant::now();
+        loop {
+            let status = service.info().status;
+            if status != SoloistStatus::Starting {
+                return (status, start.elapsed());
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "nothing came");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_paired_soloist_does_not_ask_for_a_device_while_it_signs_in() {
+        let file = std::env::temp_dir().join(format!("motter-paired-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        // The very first time it asks at once, and remembers that it was chosen.
+        let service = told(&file, 60_000, &[(0, false), (400, true)]);
+        assert_eq!(first_status(&service).0, SoloistStatus::Pairing);
+        assert!(!file.exists());
+        let start = Instant::now();
+        while service.info().status != SoloistStatus::Ready || !file.exists() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // From then on the steps are not shown on the way.
+        assert_eq!(first_status(&told(&file, 60_000, &[(0, false), (700, true)])).0, SoloistStatus::Ready);
+        // It was taken out of the account: then it asks, only later.
+        let (status, after) = first_status(&told(&file, 600, &[(0, false)]));
+        assert_eq!(status, SoloistStatus::Pairing);
+        assert!(after >= Duration::from_millis(500), "{after:?}");
+        // Signed out while it runs: at once.
+        let service = told(&file, 60_000, &[(0, true), (300, false)]);
+        assert_eq!(first_status(&service).0, SoloistStatus::Ready);
+        let start = Instant::now();
+        while service.info().status != SoloistStatus::Pairing {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let _ = std::fs::remove_file(&file);
     }
 
     #[cfg(unix)]

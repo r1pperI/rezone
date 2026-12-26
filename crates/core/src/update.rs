@@ -20,6 +20,11 @@ pub struct Release {
 }
 
 impl Release {
+    /// For pictures and tests. It cannot be installed.
+    pub fn made_up(version: &str) -> Self {
+        Self { version: version.into(), url: String::new(), size: 0, sha256: String::new() }
+    }
+
     /// Whether it is newer than the program that runs.
     pub fn is_newer(&self) -> bool {
         newer(&self.version, brand::VERSION)

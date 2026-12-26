@@ -195,6 +195,9 @@ texts! {
     EmptyLibraryWhy: "Додавайте альбоми, плейлисти та виконавців, які вам подобаються.", "Add albums, playlists and artists you like.", "Добавляйте альбомы, плейлисты и исполнителей, которые вам нравятся.", "Dodawaj albumy, playlisty i wykonawców, których lubisz.", "Füge Alben, Playlists und Künstler hinzu, die du magst.", "Añade álbumes, listas y artistas que te gusten.";
     EmptyFolder: "Папка порожня", "This folder is empty", "Папка пуста", "Folder jest pusty", "Dieser Ordner ist leer", "La carpeta está vacía";
     EmptyFolderWhy: "Перемістіть сюди плейлист через його меню.", "Move a playlist here from its menu.", "Переместите сюда плейлист через его меню.", "Przenieś tu playlistę z jej menu.", "Verschiebe eine Playlist über ihr Menü hierher.", "Mueve aquí una lista desde su menú.";
+    YouLiked: "Вам сподобалося", "You liked", "Вам понравилось", "Polubione przez Ciebie", "Gefällt dir", "Te gusta";
+    ByName: "Виконавець: {}", "By {}", "Исполнитель: {}", "Wykonawca: {}", "Von {}", "De {}";
+    Releases: "Релізи", "Releases", "Релизы", "Wydania", "Veröffentlichungen", "Lanzamientos";
     Popular: "Популярне", "Popular", "Популярное", "Popularne", "Beliebt", "Popular";
     Featuring: "За участю", "Featuring", "С участием", "Z udziałem", "Mit dabei", "Con la participación de";
     About: "Про виконавця", "About", "Об исполнителе", "Informacje", "Über", "Acerca de";
@@ -244,6 +247,7 @@ texts! {
     SleepOff: "Таймер вимкнено", "Sleep timer is off", "Таймер выключен", "Wyłącznik wyłączony", "Schlaftimer ist aus", "Temporizador desactivado";
     EndOfTrack: "У кінці пісні", "End of the song", "В конце песни", "Na końcu utworu", "Am Ende des Songs", "Al final de la canción";
     Radio: "радіо", "radio", "радио", "radio", "Radio", "radio";
+    SongRadio: "Радіо за цією піснею", "Song radio", "Радио по этой песне", "Radio tego utworu", "Radio zu diesem Song", "Radio de esta canción";
     GoToRadio: "Радіо за піснею", "Go to track radio", "Радио по песне", "Radio utworu", "Song-Radio", "Radio de la canción";
     GoToArtist: "До виконавця", "Go to artist", "К исполнителю", "Przejdź do wykonawcy", "Zum Künstler", "Ir al artista";
     GoToAlbum: "До альбому", "Go to album", "К альбому", "Przejdź do albumu", "Zum Album", "Ir al álbum";
@@ -289,8 +293,8 @@ texts! {
     StepInstallWhy: "Програма завантажить його зі Spotify і перевірить підпис.", "The program gets it from Spotify and checks its signature.", "Программа скачает его у Spotify и проверит подпись.", "Program pobierze go ze Spotify i sprawdzi podpis.", "Das Programm lädt ihn von Spotify und prüft die Signatur.", "El programa lo descarga de Spotify y comprueba su firma.";
     StepKey: "Додайте ключ", "Add your key", "Добавьте ключ", "Dodaj klucz", "Schlüssel hinzufügen", "Añade tu clave";
     StepKeyWhy: "Створіть ключ на сторінці Spotify, скопіюйте його й натисніть «Вставити». Він зберігається зашифрованим.", "Create a key on Spotify’s page, copy it and press “Paste”. It is stored encrypted.", "Создайте ключ на странице Spotify, скопируйте его и нажмите «Вставить». Он хранится зашифрованным.", "Utwórz klucz na stronie Spotify, skopiuj go i naciśnij „Wklej”. Jest przechowywany w postaci zaszyfrowanej.", "Erstelle auf der Seite von Spotify einen Schlüssel, kopiere ihn und drücke „Einfügen“. Er wird verschlüsselt gespeichert.", "Crea una clave en la página de Spotify, cópiala y pulsa «Pegar». Se guarda cifrada.";
-    StepPhone: "Оберіть цей пристрій", "Choose this device", "Выберите это устройство", "Wybierz to urządzenie", "Dieses Gerät wählen", "Elige este dispositivo";
-    StepPhoneWhy: "Відкрийте Spotify на телефоні, увімкніть пісню й оберіть у списку пристроїв «{}». Це треба зробити один раз.", "Open Spotify on your phone, play a song and choose “{}” in the list of devices. You do this only once.", "Откройте Spotify на телефоне, включите песню и выберите в списке устройств «{}». Это нужно один раз.", "Otwórz Spotify w telefonie, włącz utwór i wybierz „{}” z listy urządzeń. Tylko raz.", "Öffne Spotify auf dem Handy, spiele einen Song und wähle „{}“ in der Geräteliste. Nur einmal nötig.", "Abre Spotify en el móvil, pon una canción y elige «{}» en la lista de dispositivos. Solo una vez.";
+    StepPhone: "Оберіть цей пристрій", "Choose this device", "Выберите устройство", "Wybierz to urządzenie", "Dieses Gerät wählen", "Elige este dispositivo";
+    StepPhoneWhy: "Увімкніть пісню в Spotify на телефоні або на цьому комп'ютері й оберіть у списку пристроїв «{}». Це треба зробити один раз.", "Play a song in Spotify on your phone or on this computer and choose “{}” in the list of devices. You do this only once.", "Включите песню в Spotify на телефоне или на этом компьютере и выберите в списке устройств «{}». Это нужно один раз.", "Włącz utwór w Spotify na telefonie lub na tym komputerze i wybierz „{}” z listy urządzeń. Tylko raz.", "Spiele in Spotify auf dem Handy oder auf diesem Computer einen Song und wähle „{}“ in der Geräteliste. Nur einmal nötig.", "Pon una canción en Spotify, en el móvil o en este ordenador, y elige «{}» en la lista de dispositivos. Solo una vez.";
     ChooseFile: "Обрати файл", "Choose file", "Выбрать файл", "Wybierz plik", "Datei wählen", "Elegir archivo";
     GetKey: "Отримати ключ", "Get a key", "Получить ключ", "Pobierz klucz", "Schlüssel holen", "Obtener clave";
     Paste: "Вставити", "Paste", "Вставить", "Wklej", "Einfügen", "Pegar";
@@ -317,7 +321,7 @@ texts! {
     SoloistNoProgram: "Не встановлено", "Not installed", "Не установлен", "Nie zainstalowano", "Nicht installiert", "No instalado";
     SoloistNoKey: "Потрібен ключ", "Needs a key", "Нужен ключ", "Potrzebny klucz", "Braucht einen Schlüssel", "Necesita una clave";
     SoloistStarting: "Запускається", "Starting", "Запускается", "Uruchamianie", "Startet", "Iniciando";
-    SoloistPairing: "Чекає на вибір у телефоні", "Waiting to be chosen on your phone", "Ждёт выбора в телефоне", "Czeka na wybór w telefonie", "Wartet auf die Auswahl am Handy", "Esperando a que lo elijas en el móvil";
+    SoloistPairing: "Чекає на вибір у Spotify", "Waiting to be chosen in Spotify", "Ждёт выбора в Spotify", "Czeka na wybór w Spotify", "Wartet auf die Auswahl in Spotify", "Esperando a que lo elijas en Spotify";
     SoloistReady: "Готовий", "Ready", "Готов", "Gotowy", "Bereit", "Listo";
     SoloistOld: "Ця версія Soloist застаріла. Встановіть нову.", "This version of Soloist is too old. Install the new one.", "Эта версия Soloist устарела. Установите новую.", "Ta wersja Soloist jest przestarzała. Zainstaluj nową.", "Diese Version von Soloist ist zu alt. Installiere die neue.", "Esta versión de Soloist es antigua. Instala la nueva.";
     SoloistFailed: "Soloist не запустився. Спробуйте встановити його знову або перевірте ключ.", "Soloist did not start. Install it again or check the key.", "Soloist не запустился. Попробуйте установить его снова или проверьте ключ.", "Soloist się nie uruchomił. Zainstaluj go ponownie lub sprawdź klucz.", "Soloist ist nicht gestartet. Installiere ihn neu oder prüfe den Schlüssel.", "Soloist no ha arrancado. Instálalo de nuevo o comprueba la clave.";
@@ -424,6 +428,11 @@ fn counted(n: u64, forms: &Forms) -> String {
 
 pub fn songs(n: u64) -> String {
     const F: Forms = [["пісня", "пісні", "пісень"], ["song", "", "songs"], ["песня", "песни", "песен"], ["utwór", "utwory", "utworów"], ["Song", "", "Songs"], ["canción", "", "canciones"]];
+    counted(n, &F)
+}
+
+pub fn releases(n: u64) -> String {
+    const F: Forms = [["реліз", "релізи", "релізів"], ["release", "", "releases"], ["релиз", "релиза", "релизов"], ["wydanie", "wydania", "wydań"], ["Veröffentlichung", "", "Veröffentlichungen"], ["lanzamiento", "", "lanzamientos"]];
     counted(n, &F)
 }
 

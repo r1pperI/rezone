@@ -48,7 +48,7 @@ Without Premium you can only play your own files.
 
 1. Open the program and choose a language.
 2. Sign in: the program shows a code and you confirm it on Spotify's page. You never type your password into the program.
-3. Follow the three steps on the home page: install Soloist, paste the key, choose RE:ZONE in the Spotify app on your phone.
+3. Follow the three steps on the home page: install Soloist, paste the key, choose RE:ZONE in the Spotify app on your phone or on this computer.
 
 The program has no paid signature, so the system warns before the first start:
 

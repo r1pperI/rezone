@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
@@ -118,6 +118,24 @@ struct Shell {
     quit: bool,
 }
 
+/// How much of the window is seen, in pixels. On Windows the inside of a window with a shadow but
+/// without a frame begins one row below its top and ends one row below its bottom. The system would
+/// press a picture of that height into the window, and texts would become soft.
+fn seen_size(window: &Window) -> PhysicalSize<u32> {
+    let mut size = window.inner_size();
+    if cfg!(windows) {
+        if let (Ok(inside), Ok(outside)) = (window.inner_position(), window.outer_position()) {
+            size.height = seen_height(inside.y, size.height, outside.y, window.outer_size().height);
+        }
+    }
+    size
+}
+
+fn seen_height(inside: i32, height: u32, outside: i32, whole: u32) -> u32 {
+    let below = (i64::from(inside) + i64::from(height)) - (i64::from(outside) + i64::from(whole));
+    height - below.clamp(0, i64::from(height)) as u32
+}
+
 impl Shell {
     fn scale(&self) -> f32 {
         self.window.as_ref().map_or(1., |w| w.scale_factor() as f32) * self.app.zoom()
@@ -161,7 +179,7 @@ impl Shell {
         }
         let window = Arc::new(events.create_window(wanted).map_err(|e| e.to_string())?);
         window.set_ime_allowed(true);
-        let size = window.inner_size();
+        let size = seen_size(&window);
         let background = o.background;
         self.ui.maximized = window.is_maximized();
         self.window = Some(window.clone());
@@ -179,7 +197,7 @@ impl Shell {
         Ok(())
     }
 
-    fn build(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+    fn build(&mut self, size: PhysicalSize<u32>) {
         let scale = self.scale();
         self.last = Instant::now();
         for _ in 0..3 {
@@ -193,7 +211,7 @@ impl Shell {
 
     fn draw(&mut self) {
         let Some(window) = self.window.clone() else { return };
-        let size = window.inner_size();
+        let size = seen_size(&window);
         self.next = None;
         self.asked.store(false, Ordering::Release);
         if size.width == 0 || size.height == 0 {
@@ -511,5 +529,20 @@ fn key_of(key: PhysicalKey) -> Key {
         KeyZ => Key::Letter('z'),
         Digit0 | Numpad0 => Key::Letter('0'),
         _ => Key::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seen_height;
+
+    #[test]
+    fn only_rows_that_are_seen_are_drawn() {
+        // A window with a shadow: its inside ends one row below it.
+        assert_eq!(seen_height(88, 825, 87, 825), 824);
+        // Without a shadow, and maximized: there the window reaches over the edges of the screen.
+        assert_eq!(seen_height(87, 825, 87, 825), 825);
+        assert_eq!(seen_height(0, 1040, -8, 1056), 1040);
+        assert_eq!(seen_height(0, 0, 0, 0), 0);
     }
 }

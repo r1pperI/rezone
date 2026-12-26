@@ -191,7 +191,7 @@ pub fn open_menu(ui: &Ui, m: &mut Model, item: Item) {
 }
 
 pub fn open_menu_at(ui: &Ui, m: &mut Model, item: Item, at: (f32, f32)) {
-    m.menu = Some(OpenMenu { item, at, since: ui.now, sub: None, search: String::new() });
+    m.menu = Some(OpenMenu { item, at, since: ui.now, sub: None, search: String::new(), over: false, left: None });
 }
 
 /// A row of covers that scrolls sideways, with arrows at its heading. Returns how high it is.
@@ -301,8 +301,10 @@ fn columns(area: Rect, list: &SongList) -> Columns {
     let title = area.x + if list.album { 42. } else { 102. };
     let mut end = heart - 20.;
     let (mut plays, mut added) = (None, None);
+    // Among the songs of one artist it matters more how often they were played than the album.
+    let artist = list.uri.starts_with("spotify:artist:");
     // Nobody counts how often files of the listener were played.
-    if area.w > 760. && list.uri.starts_with("spotify:") {
+    if area.w > if artist { 520. } else { 760. } && list.uri.starts_with("spotify:") {
         plays = Some(end - 4.);
         end -= 130.;
     }
@@ -312,7 +314,7 @@ fn columns(area: Rect, list: &SongList) -> Columns {
     }
     let mut album = None;
     let mut title_w = end - title;
-    if !list.album && area.w > 520. {
+    if !list.album && area.w > if artist { 760. } else { 520. } {
         let x = area.x + (area.w * if area.w > 700. { 0.51 } else { 0.55 }).max(title + 120. - area.x);
         album = Some((x, (end - x).max(40.)));
         title_w = x - title - 16.;

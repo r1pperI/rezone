@@ -5,7 +5,7 @@ use crate::model::*;
 use crate::parts::open_menu_at;
 use crate::settings::Settings;
 use crate::shell;
-use crate::texts::{set_language, Language};
+use crate::texts::{set_language, t, Language, T};
 use motter_core::catalog::*;
 use motter_core::lyrics::{Line, Lyrics, Timing, Word};
 use motter_player_engine::engine::PlayerState;
@@ -190,6 +190,11 @@ fn artist() -> Artist {
     }
 }
 
+/// Liked songs, all by the artist of the pictures.
+fn liked() -> Vec<Track> {
+    (0..14).map(|i| Track { artists: song(0).artists, artist_names: song(0).artist_names, ..song(i) }).collect()
+}
+
 fn state(status: SoloistStatus) -> PlayerState {
     PlayerState {
         now_playing: Some(song(0)),
@@ -218,11 +223,17 @@ fn full(language: Language) -> Model {
     m.recents = Some(Arc::new(recents()));
     m.state = Arc::new(state(SoloistStatus::Ready));
     m.put_song_facts(lyrics(), artist());
+    m.put_liked(liked());
     for i in [0, 2, 3, 7] {
         m.put_saved(&song(i).uri, true);
     }
     m.put_page(Route::Home, Load::Ready(Content::Home(Arc::new(home()))));
     m
+}
+
+/// A version that is newer than any.
+fn newer() -> motter_core::update::Release {
+    motter_core::update::Release::made_up("9.0.0")
 }
 
 type Change = fn(&mut Ui, &mut Model);
@@ -271,6 +282,12 @@ const SCREENS: &[(&str, Change)] = &[
         let id = crate::parts::page_id(&m.route);
         ui.scroll_to(id, 620., true);
     }),
+    ("update", |_, m| m.offer(newer())),
+    ("update-loading", |_, m| {
+        m.newer = Some(newer());
+        m.has_dj = true;
+        m.updating = Install::Running(0.42);
+    }),
     ("home-waiting", |_, m| m.put_page(Route::Home, Load::Waiting)),
     ("home-failed", |_, m| m.put_page(Route::Home, Load::Failed)),
     ("soloist-program", |_, m| m.state = Arc::new(PlayerState { soloist: SoloistInfo { status: SoloistStatus::NoProgram, ..Default::default() }, ..Default::default() })),
@@ -282,6 +299,7 @@ const SCREENS: &[(&str, Change)] = &[
         m.state = Arc::new(PlayerState { soloist: SoloistInfo { status: SoloistStatus::NoProgram, ..Default::default() }, ..Default::default() });
         m.install = Install::Running(0.4);
     }),
+    ("soloist-choose", |_, m| m.state = Arc::new(PlayerState { soloist: SoloistInfo { status: SoloistStatus::Pairing, ..Default::default() }, ..Default::default() })),
     ("soloist-free", |_, m| m.plan = Some(Plan::Free)),
     ("playlist", |_, m| playlist(m)),
     ("playlist-empty", |_, m| show(m, Route::Playlist("spotify:playlist:9".into()), Content::Playlist(Arc::new(Playlist { name: "Rain".into(), ..Default::default() })))),
@@ -290,11 +308,17 @@ const SCREENS: &[(&str, Change)] = &[
         show(m, Route::Album(al.uri.clone()), Content::Album(Arc::new(al)));
     }),
     ("liked", |_, m| show(m, Route::Liked, Content::Playlist(Arc::new(Playlist { uri: LIKED_SONGS.into(), tracks: songs(0, 14), ..Default::default() })))),
+    ("liked-by", |_, m| show(m, Route::LikedBy("spotify:collection:artist:00".into()), Content::Artist(Arc::new(artist())))),
     ("artist", |_, m| show(m, Route::Artist("spotify:artist:00".into()), Content::Artist(Arc::new(artist())))),
     ("library", |_, m| m.route = Route::Library),
     ("library-list", |_, m| {
         m.route = Route::Library;
         m.settings.library_as_list = true;
+    }),
+    ("radio", |_, m| {
+        let mut page = Playlist { uri: "spotify:station:track:0".into(), name: t(T::SongRadio).into(), art: art(1), tracks: songs(0, 14), ..Default::default() };
+        page.description = format!("{} — {}", song(0).title, song(0).artists[0].name);
+        show(m, Route::Radio(page.uri.clone()), Content::Playlist(Arc::new(page)));
     }),
     ("folder", |_, m| show(m, Route::Folder("spotify:user:me:folder:1".into()), Content::Folder(Arc::new(library()[2..7].to_vec())))),
     ("search", |_, m| search(m)),
@@ -599,6 +623,126 @@ mod tests {
         }
         frame(&mut m, &right(670., 776.));
         assert!(m.menu.is_none(), "not on the pause button");
+    }
+
+    #[test]
+    fn a_newer_version_is_offered_in_the_window() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for size in [(1340., 844.), (760., 540.)] {
+            let mut m = full(Language::Russian);
+            let mut ui = Ui::default();
+            let mut now = Instant::now();
+            // Presses everywhere in the upper bar where the button may be, and says where it was.
+            let mut press = |m: &mut Model| {
+                for x in (300..size.0 as i32 - 330).step_by(12) {
+                    for e in [Event::PointerMoved(x as f32, 31.), Event::Press(Button::Left), Event::Release(Button::Left)] {
+                        ui.event(e);
+                    }
+                    now += Duration::from_millis(16);
+                    ui.begin(size, 1., now);
+                    shell::draw(&mut ui, m, None);
+                    ui.end();
+                    if matches!(m.updating, Install::Running(_)) {
+                        return Some(x);
+                    }
+                }
+                None
+            };
+            assert_eq!(press(&mut m), None, "nothing to offer");
+            m.offer(newer());
+            assert!(m.toast.take().is_some());
+            m.offer(newer());
+            assert!(m.toast.is_none(), "told once");
+            if cfg!(windows) {
+                assert!(press(&mut m).is_some(), "{size:?}");
+                m.updating = Install::Failed(T::DidNotWork);
+                assert!(press(&mut m).is_some(), "may be tried again");
+            }
+        }
+    }
+
+    #[test]
+    fn the_wheel_over_the_slider_changes_the_volume() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = full(Language::Russian);
+        let mut ui = Ui::default();
+        let mut now = Instant::now();
+        let mut turn = |m: &mut Model, at: (f32, f32), y: f32| {
+            for events in [vec![Event::PointerMoved(at.0, at.1)], vec![Event::Wheel { x: 0., y, exact: false }]] {
+                for e in events {
+                    ui.event(e);
+                }
+                now += Duration::from_millis(16);
+                ui.begin((1340., 844.), 1., now);
+                shell::draw(&mut ui, m, None);
+                ui.end();
+            }
+            (m.state.volume * 100.).round()
+        };
+        // The slider, and the button beside it.
+        assert_eq!(turn(&mut m, (1210., 792.), -100.), 50., "to the user: more quiet");
+        assert_eq!(turn(&mut m, (1145., 792.), 200.), 60.);
+        assert_eq!(turn(&mut m, (670., 400.), -100.), 60., "elsewhere it scrolls");
+        assert_eq!(turn(&mut m, (1210., 792.), -5000.), 0.);
+    }
+
+    #[test]
+    fn the_second_list_of_a_menu_goes_with_the_pointer() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = full(Language::Russian);
+        let mut ui = Ui::default();
+        let mut now = Instant::now();
+        let mut frame = |m: &mut Model, at: Option<(f32, f32)>, wait: u64| {
+            if let Some((x, y)) = at {
+                ui.event(Event::PointerMoved(x, y));
+            }
+            now += Duration::from_millis(wait);
+            ui.begin((1340., 844.), 1., now);
+            if m.menu.is_none() {
+                open_menu_at(&mut ui, m, Item::Song { track: song(1), playlist: None, index: 1 }, (300., 100.));
+            }
+            shell::draw(&mut ui, m, None);
+            ui.end();
+        };
+        let sub = |m: &Model| m.menu.as_ref().and_then(|o| o.sub);
+        frame(&mut m, None, 16);
+        frame(&mut m, None, 200);
+        // Finds the rows by going down the menu.
+        let mut rows = std::collections::HashMap::new();
+        for y in (100..600).step_by(6) {
+            frame(&mut m, Some((400., y as f32)), 16);
+            frame(&mut m, None, 16);
+            if let Some(name) = sub(&m) {
+                rows.entry(name).or_insert((400., y as f32 + 6.));
+            }
+        }
+        let (sleep, playlists) = (rows["sleep"], rows["playlists"]);
+        let nowhere = (1000., 700.);
+        let settle = |m: &mut Model, frame: &mut dyn FnMut(&mut Model, Option<(f32, f32)>, u64), at| {
+            frame(m, Some(at), 16);
+            frame(m, None, 16);
+        };
+        settle(&mut m, &mut frame, sleep);
+        assert_eq!(sub(&m), Some("sleep"));
+        frame(&mut m, None, 2000);
+        assert_eq!(sub(&m), Some("sleep"), "stays below the pointer");
+        // Onto the list itself, and away from it.
+        settle(&mut m, &mut frame, (sleep.0 + 200., sleep.1 + 60.));
+        frame(&mut m, None, 2000);
+        assert_eq!(sub(&m), Some("sleep"), "the pointer is on the list");
+        frame(&mut m, Some(nowhere), 16);
+        assert_eq!(sub(&m), Some("sleep"), "not at the first step beside it");
+        frame(&mut m, None, 260);
+        assert_eq!(sub(&m), None);
+        assert!(m.menu.is_some(), "only the second list goes");
+        // Another row closes it too, and one with a list of its own changes it at once.
+        settle(&mut m, &mut frame, sleep);
+        settle(&mut m, &mut frame, (sleep.0, sleep.1 + 60.));
+        frame(&mut m, None, 260);
+        assert_eq!(sub(&m), None);
+        settle(&mut m, &mut frame, sleep);
+        settle(&mut m, &mut frame, playlists);
+        assert_eq!(sub(&m), Some("playlists"));
     }
 
     #[test]
