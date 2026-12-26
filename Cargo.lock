@@ -1461,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "motter-app"
-version = "0.1.7"
+version = "0.1.1"
 dependencies = [
  "iana-time-zone",
  "image",
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "motter-core"
-version = "0.1.7"
+version = "0.1.1"
 dependencies = [
  "base64",
  "flate2",
@@ -1500,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "motter-player-engine"
-version = "0.1.7"
+version = "0.1.1"
 dependencies = [
  "cpal",
  "futures-util",
@@ -1516,7 +1516,7 @@ dependencies = [
 
 [[package]]
 name = "motter-ui"
-version = "0.1.7"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "bytemuck",
