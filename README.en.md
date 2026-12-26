@@ -6,7 +6,7 @@
 
 <p>A light desktop player for Spotify. Black, orange, nothing extra.</p>
 
-<p><a href="https://github.com/r1pperI/rezone/releases/latest"><b>Download for Windows and Mac</b></a></p>
+<p><a href="https://github.com/r1pperI/rezone/releases/latest"><b>Download for Windows</b></a> · <a href="https://github.com/r1pperI/rezone/releases/tag/v0.1.1">for Mac still 0.1.1</a></p>
 
 <p><a href="https://github.com/r1pperI/rezone/actions/workflows/build.yml"><img src="https://github.com/r1pperI/rezone/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a></p>
 

@@ -1,0 +1,32 @@
+name: Mac
+
+# Tests and packs the program on a Mac. Begun by hand on the page "Actions" or by a push to the
+# branch "mac", and the package stays on the page of the run.
+on:
+  push:
+    branches: [mac]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --workspace --exclude motter-player-engine --no-fail-fast
+      - run: cargo test --locked -p motter-player-engine -- --test-threads=3
+      - run: cargo build --locked --release -p motter-app
+      - run: bash scripts/package-macos.sh target/release/motter-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.dmg
+          if-no-files-found: error

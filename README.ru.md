@@ -6,7 +6,7 @@
 
 <p>Лёгкий плеер для Spotify на компьютере. Чёрный, оранжевый, без лишнего.</p>
 
-<p><a href="https://github.com/r1pperI/rezone/releases/latest"><b>Скачать для Windows и Mac</b></a></p>
+<p><a href="https://github.com/r1pperI/rezone/releases/latest"><b>Скачать для Windows</b></a> · <a href="https://github.com/r1pperI/rezone/releases/tag/v0.1.1">для Mac пока 0.1.1</a></p>
 
 <p><a href="https://github.com/r1pperI/rezone/actions/workflows/build.yml"><img src="https://github.com/r1pperI/rezone/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a></p>
 
