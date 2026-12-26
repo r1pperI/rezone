@@ -23,7 +23,8 @@ if ($Part -ne 'Setup') {
     if ($Part -eq 'Program') { return Get-Item $portable | Select-Object Name, Length }
 }
 if (-not (Test-Path -LiteralPath $portable)) { throw 'Make the program first: -Part Program.' }
-$inno = "$root\tools\inno\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
+# Setup needs Inno Setup 7. The computers of GitHub also have version 6.
+$inno = "$root\tools\inno\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $inno) { throw 'Inno Setup was not found.' }
 $pictures = "$root\tools\target\setup-pictures"
 & "$PSScriptRoot\setup-pictures.ps1" -Out $pictures

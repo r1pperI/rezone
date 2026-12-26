@@ -43,7 +43,8 @@ jobs:
           $setup = "$env:RUNNER_TEMP\inno.exe"
           Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $setup -UseBasicParsing
           if ((Get-FileHash $setup).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Inno Setup is not the expected file.' }
-          Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS' -Wait
+          Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS /DIR=`"$PWD\tools\inno`"" -Wait
+          if (-not (Test-Path tools\inno\ISCC.exe)) { throw 'Inno Setup was not installed.' }
       - name: The program
         shell: powershell
         run: ./scripts/package-windows.ps1 -Part Program
