@@ -144,6 +144,8 @@ struct Scroll {
     content: f32,
     view: f32,
     seen: u64,
+    /// Points in a second while it runs on after it was pulled and let go.
+    speed: f32,
 }
 
 impl Scroll {
@@ -168,6 +170,31 @@ pub struct Response {
     pub dragged: bool,
     /// Was dragged and let go in this frame.
     pub dropped: bool,
+}
+
+/// The left button went down over something that scrolls sideways.
+struct Pull {
+    id: Id,
+    /// Where the pointer and the row were.
+    origin: (f32, f32),
+    from: f32,
+    /// The row goes with the pointer; before that it may still become a click.
+    moves: bool,
+    /// The last places of the pointer, for how fast the row is let go.
+    trail: Vec<(Instant, f32)>,
+}
+
+impl Pull {
+    /// So far the pointer has to go before it is no click.
+    const ENOUGH: f32 = 8.;
+    const RECENT: Duration = Duration::from_millis(90);
+
+    fn speed(&self, now: Instant) -> f32 {
+        let mut recent = self.trail.iter().filter(|(at, _)| now.saturating_duration_since(*at) < Self::RECENT);
+        let (Some(first), Some(last)) = (recent.next(), self.trail.last()) else { return 0. };
+        let time = now.saturating_duration_since(first.0).as_secs_f32();
+        if time < 0.004 { 0. } else { ((first.1 - last.1) / time).clamp(-5000., 5000.) }
+    }
 }
 
 struct Wheel {
@@ -263,6 +290,7 @@ pub struct Ui {
     last_click: Option<(Id, Instant, (f32, f32))>,
     keyboard: bool,
     wheel: Option<Wheel>,
+    pull: Option<Pull>,
     moving: HashMap<Id, (f32, u64)>,
     hover_since: Option<(Id, Instant)>,
     tip: Option<(Rect, String)>,
@@ -320,6 +348,7 @@ impl Default for Ui {
             last_click: None,
             keyboard: false,
             wheel: None,
+            pull: None,
             moving: HashMap::new(),
             hover_since: None,
             tip: None,
@@ -342,7 +371,7 @@ impl Ui {
                 if let Some(Event::PointerMoved(..)) = self.events.last() {
                     self.events.pop();
                 }
-                self.active.is_some() || self.wheel.is_some() || self.tip.is_some() || hot != self.hot || self.hover_since.is_some()
+                self.active.is_some() || self.wheel.is_some() || self.pull.is_some() || self.tip.is_some() || hot != self.hot || self.hover_since.is_some()
             }
             _ => true,
         };
@@ -387,7 +416,7 @@ impl Ui {
             self.apply(event);
         }
         self.hot = self.pointer.and_then(|at| self.top(&self.seen_hits, at));
-        if self.wheel.is_some() {
+        if self.wheel.is_some() || self.is_pulling() {
             self.hot = None;
         }
         match (self.hot, self.hover_since) {
@@ -397,6 +426,9 @@ impl Ui {
         self.cursor = Cursor::Arrow;
         if let Some(id) = self.active.or(self.hot) {
             self.cursor = self.seen_hits.iter().rev().find(|h| h.id == id).map_or(Cursor::Arrow, |h| h.cursor);
+        }
+        if self.is_pulling() {
+            self.cursor = Cursor::Hand;
         }
         self.move_scrolls();
     }
@@ -409,9 +441,10 @@ impl Ui {
                 if far && self.active.is_some_and(|id| self.seen_hits.iter().any(|h| h.id == id && h.drag)) {
                     self.dragging = true;
                 }
+                self.pull_to(x, y);
             }
             Event::PointerLeft => {
-                if self.active.is_none() {
+                if self.active.is_none() && self.pull.is_none() {
                     self.pointer = None;
                 }
             }
@@ -428,6 +461,7 @@ impl Ui {
                         self.press_at = at;
                         self.dragging = false;
                         self.focus = None;
+                        self.start_pull(at);
                     }
                     Button::Right => {
                         self.right = hot;
@@ -443,6 +477,13 @@ impl Ui {
                 }
             }
             Event::Release(Button::Left) => {
+                if let Some(pull) = self.pull.take().filter(|p| p.moves) {
+                    let speed = pull.speed(self.now);
+                    if let Some(s) = self.scrolls.get_mut(&pull.id).filter(|_| !self.still && speed.abs() > 60.) {
+                        s.speed = speed;
+                    }
+                    return;
+                }
                 let hot = self.pointer.and_then(|at| self.top(&self.seen_hits, at));
                 let Some(id) = self.active.take() else { return };
                 if std::mem::take(&mut self.dragging) {
@@ -476,6 +517,7 @@ impl Ui {
                         self.turned = Some((id, before + by / 100.));
                         continue;
                     };
+                    scroll.speed = 0.;
                     scroll.to = (scroll.to - by).clamp(0., scroll.most());
                     if exact || self.still {
                         scroll.at = scroll.to;
@@ -501,9 +543,49 @@ impl Ui {
             Event::Focus(focused) => {
                 self.window_focused = focused;
                 if !focused {
-                    (self.wheel, self.active, self.dragging) = (None, None, false);
+                    (self.wheel, self.pull, self.active, self.dragging) = (None, None, None, false);
                 }
             }
+        }
+    }
+
+    fn is_pulling(&self) -> bool {
+        self.pull.as_ref().is_some_and(|p| p.moves)
+    }
+
+    fn start_pull(&mut self, at: (f32, f32)) {
+        self.pull = None;
+        let Some(id) = self.scroll_under(at, Axis::X) else { return };
+        let Some(s) = self.scrolls.get_mut(&id).filter(|s| s.most() > 0.) else { return };
+        // Pressing a row that still runs stops it and opens nothing.
+        if s.speed.abs() > 150. {
+            self.active = None;
+        }
+        (s.speed, s.to) = (0., s.at);
+        self.pull = Some(Pull { id, origin: at, from: s.at, moves: false, trail: vec![(self.now, at.0)] });
+    }
+
+    /// The row goes with the pointer.
+    fn pull_to(&mut self, x: f32, y: f32) {
+        // What is dragged itself, like a slider, keeps the pointer.
+        let own = self.active.is_some_and(|id| self.seen_hits.iter().any(|h| h.id == id && h.drag));
+        let Some(pull) = self.pull.as_mut().filter(|_| !own) else { return };
+        let far = x - pull.origin.0;
+        if !pull.moves {
+            if far.abs() <= Pull::ENOUGH || far.abs() < (y - pull.origin.1).abs() {
+                return;
+            }
+            // No click any more, and no jump by what it took to notice.
+            pull.moves = true;
+            pull.origin.0 += far.signum() * Pull::ENOUGH;
+            self.active = None;
+        }
+        let now = self.now;
+        pull.trail.retain(|(at, _)| now.saturating_duration_since(*at) < Pull::RECENT);
+        pull.trail.push((now, x));
+        if let Some(s) = self.scrolls.get_mut(&pull.id) {
+            s.at = (pull.from - (x - pull.origin.0)).clamp(0., s.most());
+            s.to = s.at;
         }
     }
 
@@ -539,7 +621,7 @@ impl Ui {
             self.cursor = Cursor::Hidden;
         }
         // Things may have moved below the pointer.
-        if self.active.is_none() && self.wheel.is_none() && self.pointer.and_then(|at| self.top(&self.hits, at)) != self.hot {
+        if self.active.is_none() && self.wheel.is_none() && !self.is_pulling() && self.pointer.and_then(|at| self.top(&self.hits, at)) != self.hot {
             self.repaint();
         }
         let frame = self.frame;
@@ -776,7 +858,7 @@ impl Ui {
 
     /// Whether the button of the mouse is down, or was let go just now to click.
     pub fn is_pressed(&self) -> bool {
-        self.active.is_some() || !self.clicked.is_empty()
+        self.active.is_some() || self.is_pulling() || !self.clicked.is_empty()
     }
 
     /// Whether the pointer is here and nothing higher covers the place.
@@ -875,6 +957,7 @@ impl Ui {
 
     pub fn scroll_to(&mut self, id: Id, to: f32, at_once: bool) {
         let s = self.scrolls.entry(id).or_default();
+        s.speed = 0.;
         s.to = if s.content > 0. { to.clamp(0., s.most()) } else { to.max(0.) };
         if at_once {
             s.at = s.to;
@@ -909,6 +992,16 @@ impl Ui {
         let (dt, frame) = (self.dt, self.frame);
         let mut moving = false;
         self.scrolls.retain(|_, s| {
+            if s.speed != 0. {
+                let at = s.at + s.speed * dt;
+                s.at = at.clamp(0., s.most());
+                s.to = s.at;
+                s.speed *= (-dt * 4.5).exp();
+                if s.at != at || s.speed.abs() < 12. {
+                    s.speed = 0.;
+                }
+                moving = true;
+            }
             if s.at != s.to {
                 s.at += (s.to - s.at) * (1. - (-dt * 20.).exp());
                 if (s.to - s.at).abs() < 0.4 {
@@ -1098,6 +1191,91 @@ mod tests {
             t.frame(&[], draw);
         }
         assert_eq!(t.ui.scroll_at(outer), at, "stays where it was let go");
+    }
+
+    #[test]
+    fn a_row_is_pulled_with_the_mouse() {
+        let mut t = Test::new();
+        let row = Id::new("row");
+        // Cards with room between them, a page around.
+        let draw = |ui: &mut Ui| {
+            let page = rect(0., 0., 400., 300.);
+            ui.begin_scroll(Id::new("page"), page, Axis::Y);
+            let area = rect(0., 0., 400., 100.);
+            let at = ui.begin_scroll(row, area, Axis::X);
+            let cards = [0, 1, 2, 3, 4].map(|i| ui.button(Id::new(i), rect(i as f32 * 200. - at, 0., 180., 90.)));
+            ui.end_scroll(area, 1000.);
+            ui.end_scroll(page, 900.);
+            cards
+        };
+        let (down, up) = (LEFT[0].clone(), LEFT[1].clone());
+        let to = Event::PointerMoved;
+        let clicked = |cards: [Response; 5]| cards.iter().any(|c| c.clicked);
+        // Without a glide at the end, to see where it goes.
+        t.ui.still = true;
+        for from in [350., 384.] {
+            t.ui.scroll_to(row, 0., true);
+            t.frame(&[to(from, 50.)], draw);
+            assert_eq!(t.frame(&[down.clone()], draw)[1].held, from == 350., "the second place lies between two cards");
+            t.frame(&[to(from - 5., 50.)], draw);
+            assert_eq!(t.ui.scroll_at(row), 0., "may still be a click");
+            let cards = t.frame(&[to(from - 108., 60.)], draw);
+            assert!(cards.iter().all(|c| !c.held && !c.hovered));
+            assert_eq!(t.ui.scroll_at(row), 100.);
+            t.frame(&[to(from - 58., 200.)], draw);
+            assert_eq!(t.ui.scroll_at(row), 50., "also when the pointer is below the row");
+            t.frame(&[to(900., 50.)], draw);
+            assert_eq!(t.ui.scroll_at(row), 0., "never too far");
+            t.frame(&[to(from - 108., 50.)], draw);
+            assert!(!clicked(t.frame(&[up.clone()], draw)), "it was no click");
+            t.frame(&[to(200., 50.)], draw);
+            assert_eq!((t.ui.scroll_at(row), t.ui.scroll_at(Id::new("page"))), (100., 0.), "stays when the button is up");
+        }
+        t.frame(&[to(50., 50.)], draw);
+        t.frame(&[down.clone()], draw);
+        assert!(clicked(t.frame(&[to(53., 52.), up.clone()], draw)), "a click with a shaking hand");
+        t.frame(&[down.clone()], draw);
+        assert!(t.frame(&[to(60., 90.)], draw)[0].held, "up and down pulls nothing");
+        t.frame(&[up.clone()], draw);
+
+        // Let go while it moves it runs on, and a press stops it without a click.
+        t.ui.still = false;
+        let throw = |t: &mut Test| {
+            t.ui.scroll_to(row, 0., true);
+            t.frame(&[to(384., 50.)], draw);
+            t.frame(&[down.clone()], draw);
+            for i in 1..6 {
+                t.frame(&[to(384. - i as f32 * 20., 50.)], draw);
+            }
+            t.frame(&[up.clone()], draw);
+        };
+        throw(&mut t);
+        let at = t.ui.scroll_at(row);
+        assert!(!clicked(t.frame(&[], draw)));
+        assert!(t.ui.scroll_at(row) > at && t.ui.wake.is_some());
+        t.frame(&[down.clone()], draw);
+        let at = t.ui.scroll_at(row);
+        assert!(!clicked(t.frame(&[up.clone()], draw)));
+        assert_eq!(t.ui.scroll_at(row), at);
+        throw(&mut t);
+        for _ in 0..200 {
+            t.frame(&[], draw);
+        }
+        assert!((200. ..600.).contains(&t.ui.scroll_at(row)), "{}", t.ui.scroll_at(row));
+        assert!(t.ui.wake.is_none(), "comes to rest");
+        // Held still before it is let go it stays.
+        t.ui.scroll_to(row, 0., true);
+        t.frame(&[to(384., 50.)], draw);
+        t.frame(&[down.clone()], draw);
+        t.frame(&[to(276., 50.)], draw);
+        for _ in 0..10 {
+            t.frame(&[], draw);
+        }
+        t.frame(&[up.clone()], draw);
+        for _ in 0..60 {
+            t.frame(&[], draw);
+        }
+        assert_eq!(t.ui.scroll_at(row), 100.);
     }
 
     #[test]

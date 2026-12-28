@@ -143,6 +143,8 @@ texts! {
     Update: "Оновити", "Update", "Обновить", "Aktualizuj", "Aktualisieren", "Actualizar";
     Updates: "Оновлення", "Updates", "Обновления", "Aktualizacje", "Updates", "Actualizaciones";
     Broken: "У програмі сталася помилка, і вона мусить закритися. Причину записано у файл:", "Something in the program broke, and it has to close. The reason is in this file:", "В программе произошла ошибка, и она должна закрыться. Причина записана в файл:", "W programie wystąpił błąd i musi się zamknąć. Przyczyna jest w pliku:", "Im Programm ist ein Fehler aufgetreten, es muss schließen. Der Grund steht in dieser Datei:", "El programa ha fallado y tiene que cerrarse. La causa está en este archivo:";
+    CheckNow: "Перевірити", "Check", "Проверить", "Sprawdź", "Prüfen", "Comprobar";
+    Newest: "У вас найновіша версія.", "You have the newest version.", "У вас последняя версия.", "Masz najnowszą wersję.", "Du hast die neueste Version.", "Tienes la última versión.";
     NewVersion: "Є нова версія {}", "Version {} is out", "Вышла версия {}", "Jest nowa wersja {}", "Version {} ist da", "Ya está la versión {}";
     Install: "Встановити", "Install", "Установить", "Zainstaluj", "Installieren", "Instalar";
     Restart: "Перезапустити", "Restart", "Перезапустить", "Uruchom ponownie", "Neu starten", "Reiniciar";

@@ -719,6 +719,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rows_of_covers_are_pulled_aside() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = full(Language::Russian);
+        let (mut ui, mut now) = (Ui::default(), Instant::now());
+        ui.still = true;
+        let row = Id::new("for you");
+        let mut frame = |ui: &mut Ui, m: &mut Model, events: &[Event]| {
+            now += Duration::from_millis(16);
+            events.iter().for_each(|e| _ = ui.event(e.clone()));
+            ui.begin((760., 844.), 1., now);
+            shell::draw(ui, m, None);
+            ui.end();
+        };
+        frame(&mut ui, &mut m, &[]);
+        assert!(ui.scroll_most(row) > 100., "the made-up home page has enough mixes");
+        // Somewhere below the banner lies the row.
+        let y = (300..840).step_by(10).map(|y| y as f32).find(|y| {
+            let steps = [Event::PointerMoved(600., *y), Event::Press(Button::Left), Event::PointerMoved(550., *y), Event::PointerMoved(500., *y), Event::Release(Button::Left)];
+            steps.into_iter().for_each(|e| frame(&mut ui, &mut m, &[e]));
+            ui.scroll_at(row) > 0.
+        });
+        assert!(y.is_some());
+        assert_eq!(ui.scroll_at(row), 92.);
+        assert_eq!(m.route, Route::Home, "it was not a click");
+    }
+
     /// Letters and icons share one picture. One that is full is emptied and the frame is made
     /// again; a frame that needs more than all of it would lose letters.
     #[test]

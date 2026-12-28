@@ -27,7 +27,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How often a program that stays open looks for a newer version of itself.
-const UPDATE_EVERY: Duration = Duration::from_secs(6 * 3600);
+const UPDATE_EVERY: Duration = Duration::from_secs(3600);
+/// The same while the window is used: closing it leaves the program in the tray, so opening it
+/// again is no new start.
+const UPDATE_IN_USE: Duration = Duration::from_secs(15 * 60);
+/// After no answer, for example because the computer was started before the network was there.
+const UPDATE_AGAIN: Duration = Duration::from_secs(3 * 60);
 /// So many days before Soloist stops working the user is told to update it.
 const DAYS_TO_TELL: u32 = 10;
 
@@ -361,6 +366,9 @@ pub struct Model {
     told_days: bool,
     /// A newer version of the program, if there is one.
     pub newer: Option<update::Release>,
+    /// Looking for a newer version right now, and when that began last.
+    pub looking: bool,
+    looked_at: Instant,
     pub updating: Install,
     pub quitting: bool,
     /// The account has Spotify's DJ.
@@ -505,6 +513,8 @@ impl Model {
             keeps_seen: false,
             told_days: false,
             newer: None,
+            looking: false,
+            looked_at: Instant::now(),
             updating: Install::Idle,
             quitting: false,
             has_dj: false,
@@ -559,7 +569,7 @@ impl Model {
             Seen::forget();
         }
         m.scan_local();
-        m.look_for_update(Duration::from_secs(8));
+        m.look_for_update(Duration::from_secs(3));
         let limit = m.settings.covers_mb;
         net.handle.spawn_blocking(move || {
             Pictures::default().trim(u64::from(limit) << 20);
@@ -605,6 +615,9 @@ impl Model {
                 let turn = Remembered::turn();
                 net.handle.spawn_blocking(move || Remembered::save(&s, turn));
             }
+        }
+        if ui.window_focused && self.newer.is_none() && ui.now.saturating_duration_since(self.looked_at) > UPDATE_IN_USE {
+            self.look_for_update_now(false);
         }
         self.follow_search(ui);
         self.follow_song();
@@ -1865,11 +1878,35 @@ impl Model {
             update::latest().await
         };
         self.run(ask, |m, _, answer| {
-            if let Some(release) = answer.ok().flatten().filter(update::Release::is_newer) {
-                m.offer(release);
-            }
-            m.look_for_update(UPDATE_EVERY);
+            m.looked_at = Instant::now();
+            let next = if answer.is_ok() { UPDATE_EVERY } else { UPDATE_AGAIN };
+            m.answer_about_update(answer, false);
+            m.look_for_update(next);
         });
+    }
+
+    /// Looks for a newer version at once. `asked` by the user, who then hears of every answer.
+    pub fn look_for_update_now(&mut self, asked: bool) {
+        if self.looking || self.net.is_none() {
+            return;
+        }
+        (self.looking, self.looked_at) = (true, Instant::now());
+        self.run(|_| update::latest(), move |m, _, answer| {
+            m.looking = false;
+            m.answer_about_update(answer, asked);
+        });
+    }
+
+    fn answer_about_update(&mut self, answer: Result<Option<update::Release>, soloist_install::Failure>, asked: bool) {
+        match answer {
+            Ok(release) => match release.filter(update::Release::is_newer) {
+                Some(release) => self.offer(release),
+                None if asked => self.say(t(T::Newest)),
+                None => {}
+            },
+            Err(_) if asked => self.say(t(T::CantLoadWhy)),
+            Err(_) => {}
+        }
     }
 
     /// Shows the button for the newer version. Tells about each version once.
@@ -2107,6 +2144,24 @@ pub fn open_page(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_asks_for_a_newer_version_hears_of_every_answer() {
+        let _turn = crate::texts::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = Model::quiet(Settings::default());
+        let mut says = |answer, asked| {
+            m.answer_about_update(answer, asked);
+            m.toast.take().map(|t| t.0)
+        };
+        let here = || update::Release::made_up(motter_core::brand::VERSION);
+        assert_eq!(says(Ok(Some(here())), true).as_deref(), Some(t(T::Newest)));
+        assert_eq!(says(Ok(None), true).as_deref(), Some(t(T::Newest)), "no file for this system");
+        assert_eq!(says(Err(soloist_install::Failure::Download), true).as_deref(), Some(t(T::CantLoadWhy)));
+        assert_eq!(says(Ok(Some(here())), false), None, "nobody asked");
+        assert_eq!(says(Err(soloist_install::Failure::Download), false), None);
+        assert!(says(Ok(Some(update::Release::made_up("9.0.0"))), false).is_some());
+        assert!(m.newer.is_some());
+    }
 
     #[test]
     fn addresses_of_people_and_folders_are_told_apart() {

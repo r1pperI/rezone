@@ -1,8 +1,8 @@
-**Українська.** Новий шрифт Onest, приємніший для очей. Банер на головній відкриває мікс натисканням у будь-якому місці й гортається мишею: затисніть і потягніть убік. Виправлено: сердечко в плеєрі зникало у вузькому вікні, на панелі завдань поряд із закріпленим значком з’являвся другий, налаштування на великому екрані притискалися вліво, підказки пошуку в малому вікні обрізалися. Також дрібні правки вигляду.
+**Українська.** Усі стрічки з обкладинками гортаються мишею: затисніть і потягніть убік. Виправлено: програма дізнавалася про нову версію із запізненням. Тепер вона перевіряє оновлення одразу після запуску, щогодини та коли ви повертаєтеся до вікна, а в налаштуваннях є кнопка «Перевірити».
 
-**English.** A new font, Onest, easier on the eyes. The banner on the home page opens its mix wherever you press it, and you can swipe it with the mouse: hold and pull aside. Fixed: the heart in the player disappeared in a narrow window, a second icon appeared on the taskbar beside the pinned one, the settings stuck to the left on a large screen, search suggestions were cut short in a small window. Also small corrections of the look.
+**English.** Every row of covers can be swiped with the mouse: hold and pull aside. Fixed: the program was late to notice a new version. It now looks right after the start, every hour and when you come back to its window, and the settings have a “Check” button.
 
-**Русский.** Новый шрифт Onest, приятнее для глаз. Баннер на главной открывает микс нажатием в любом месте и листается мышкой: зажмите и потяните в сторону. Исправлено: сердечко в плеере пропадало в узком окне, на панели задач рядом с закреплённым значком появлялся второй, настройки на большом экране прижимались влево, подсказки поиска в маленьком окне обрезались. Также мелкие правки вида.
+**Русский.** Все ленты с обложками листаются мышкой: зажмите и потяните в сторону. Исправлено: программа с опозданием узнавала о новой версии. Теперь она проверяет обновления сразу после запуска, каждый час и когда вы возвращаетесь к окну, а в настройках есть кнопка «Проверить».
 
 | File | For |
 |---|---|

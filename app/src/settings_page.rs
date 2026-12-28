@@ -348,22 +348,22 @@ pub fn draw(ui: &mut Ui, m: &mut Model, area: Rect) {
             ui.copy(&info);
             m.say(t(T::Copied));
         }
-        if let Some(address) = update::page() {
+        if update::page().is_some() {
             let newer = m.newer.as_ref().map(|n| texts::fill(T::NewVersion, &n.version));
             match (newer, m.updating.clone()) {
                 (Some(name), Install::Running(part)) => {
                     r.row(ui, &name, &format!("{} %", (part * 100.) as u32), 40.);
                 }
-                // Only Windows replaces the program by itself.
-                (Some(name), state) if cfg!(windows) => {
+                (Some(name), state) => {
                     let why = if let Install::Failed(why) = state { t(why) } else { "" };
-                    if r.button(ui, &name, why, T::Update) {
+                    // Only Windows replaces the program by itself.
+                    if r.button(ui, &name, why, if cfg!(windows) { T::Update } else { T::Open }) {
                         m.update_or_open();
                     }
                 }
-                (newer, _) => {
-                    if r.button(ui, newer.as_deref().unwrap_or(t(T::Updates)), "", T::Open) {
-                        open_page(&address);
+                (None, _) => {
+                    if r.button(ui, t(T::Updates), "", T::CheckNow) {
+                        m.look_for_update_now(true);
                     }
                 }
             }
